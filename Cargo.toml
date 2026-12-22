@@ -14,42 +14,49 @@ keywords = ["tla", "apalache", "model-checking", "testing", "verification"]
 categories = ["development-tools::testing", "science"]
 
 [features]
-default = ["replay", "trace-gen", "trace-validation"]
+default = ["replay", "trace-gen", "trace-validation", "graph"]
 
 # Core replay functionality (ITF trace replay against Driver)
-replay = []
+replay = ["_traces"]
 
 # Apalache CLI trace generation
-trace-gen = ["dep:tempfile"]
+trace-gen = ["_traces", "dep:tempfile"]
 
 # Post-hoc trace validation (NDJSON -> Apalache TraceSpec)
-trace-validation = ["dep:tempfile"]
+trace-validation = ["_traces", "dep:tempfile"]
 
 # Interactive symbolic testing via Apalache JSON-RPC server
-rpc = ["dep:reqwest", "dep:tokio", "dep:rand", "dep:base64"]
+rpc = ["_traces", "dep:reqwest", "dep:tokio", "dep:rand", "dep:base64"]
 
 # Parallel trace replay using rayon
-parallel = ["dep:rayon"]
+parallel = ["replay", "dep:rayon"]
+
+# Exhaustive equality with the state graph of a specification. Alone, it needs no
+# dependency but `thiserror`.
+graph = []
 
 # Enable all features
-full = ["replay", "trace-gen", "trace-validation", "rpc", "parallel"]
+full = ["replay", "trace-gen", "trace-validation", "rpc", "parallel", "graph"]
+
+# What the approaches that follow single traces share: the `Driver` and its ITF states.
+_traces = ["dep:itf", "dep:serde", "dep:serde_json", "dep:similar", "dep:tracing"]
 
 [dependencies]
 # ITF trace format deserialization
-itf = "0.4"
+itf = { version = "0.4", optional = true }
 
 # Serialization
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
 
 # Error handling
 thiserror = "2"
 
 # Logging
-tracing = "0.1"
+tracing = { version = "0.1", optional = true }
 
 # Diff output for state mismatches
-similar = "2"
+similar = { version = "2", optional = true }
 
 # Temp directory for Apalache output (trace-gen, trace-validation features)
 tempfile = { version = "3", optional = true }
@@ -83,4 +90,32 @@ required-features = ["replay", "trace-gen"]
 
 [[example]]
 name = "validate_ndjson"
+required-features = ["trace-validation"]
+
+[[example]]
+name = "graph_equality"
+required-features = ["graph"]
+
+[[test]]
+name = "apalache_e2e_tests"
+required-features = ["trace-gen", "trace-validation"]
+
+[[test]]
+name = "graph_tests"
+required-features = ["graph"]
+
+[[test]]
+name = "graph_engine_tests"
+required-features = ["graph"]
+
+[[test]]
+name = "replay_tests"
+required-features = ["replay"]
+
+[[test]]
+name = "snapshot_tests"
+required-features = ["trace-validation"]
+
+[[test]]
+name = "validation_tests"
 required-features = ["trace-validation"]

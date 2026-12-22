@@ -67,6 +67,10 @@ flowchart TB
 | 1. Batch Replay | Spec → Implementation | Implementation doesn't handle a case the spec allows |
 | 2. Interactive RPC | Spec ↔ Implementation | Implementation doesn't handle a case the spec allows |
 | 3. Post-hoc Validation | Implementation → Spec | Implementation does something the spec doesn't allow |
+| 4. State Graph Equality | Spec ↔ Implementation | Both, from every reachable state of a finite configuration |
+
+Approaches 1–3 follow single traces and work for specs of any size. Approach 4 compares
+everything, so it needs a configuration small enough to list all of its states.
 
 ## Features
 
@@ -76,6 +80,7 @@ flowchart TB
 - Trace generation from TLA+ specifications
 - State comparison and diff output for debugging mismatches
 - Support for both file-based and RPC-based workflows
+- Exhaustive comparison with the state graph written by `nixie-tla` or TLC, on all cores
 
 ## Feature Flags
 
@@ -84,6 +89,7 @@ flowchart TB
 - `trace-validation` (default): Post-hoc NDJSON trace validation
 - `rpc`: Interactive symbolic testing via Apalache JSON-RPC
 - `parallel`: Parallel trace replay using rayon
+- `graph` (default): Exhaustive state graph equality. Alone, it needs no dependency but `thiserror`
 - `full`: Enable all features
 
 ## Installation
@@ -209,10 +215,79 @@ fn main() -> Result<(), Error> {
 }
 ```
 
+### Approach 4: State Graph Equality
+
+List every step the implementation can take, and compare all of them with the state graph
+of the spec:
+
+```rust
+use std::path::Path;
+use tla_connect::graph::*;
+use tla_connect::DriverError;
+
+struct Counter { max: u8 }
+
+impl GraphDriver for Counter {
+    type World = (u8, &'static str); // the implementation's whole state
+    type View = (i64, String);       // that state as the spec sees it
+
+    fn init(&self) -> Vec<Self::World> { vec![(0, "none")] }
+
+    fn steps(&self, (n, _): &Self::World, steps: &mut Steps<'_, Self::World>) {
+        // A refusal is a step too: the answer tells it apart.
+        let next = if *n < self.max { (n + 1, "ok") } else { (*n, "full") };
+        steps.push("Increment", next);
+    }
+
+    fn view(&self, (n, answer): &Self::World) -> Self::View {
+        (i64::from(*n), answer.to_string())
+    }
+
+    fn spec_view(&self, state: &SpecState<'_>) -> Result<Self::View, DriverError> {
+        let n = state.get("n").and_then(|n| n.as_int());
+        let answer = state.get("answer").and_then(|a| a.as_str());
+        n.zip(answer.map(str::to_owned))
+            .ok_or_else(|| DriverError::StateExtraction("n or answer".into()))
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dump = Path::new("target/Counter.dot");
+    write_spec_graph(&SpecGraphConfig::builder()
+        .spec("specs/Counter.tla")
+        .cfg("specs/Counter.cfg")
+        .dump(dump)
+        .build()?)?;
+
+    let counter = Counter { max: 3 };
+    let spec = read_spec_graph(&counter, dump)?;
+    let code = explore(&counter, &ExploreConfig::new(1_000_000))?;
+    code.compare(&counter, &spec)?.write_digest(Path::new("tests/counter.digest"))?;
+    Ok(())
+}
+```
+
+`compare` fails with the shortest sequence of actions that leads to each kind of
+difference. The digest lets ordinary tests hold the implementation to the same graph
+without a model checker: `code.check_digest(&counter, path)`.
+
+The driver usually costs more than the engine, and a debug build of it far more. Optimize
+both in your workspace's `Cargo.toml`:
+
+```toml
+[profile.dev.package.tla-connect]
+opt-level = 3
+[profile.dev.package.my-crate]
+opt-level = 3
+```
+
+See `examples/graph_equality.rs` for a complete program.
+
 ## Requirements
 
 - Rust 1.93 or later
 - Apalache (if using trace generation or validation features)
+- [`nixie-tla`](https://github.com/0kenx/nixie) or TLC (to write the state graph for approach 4)
 
 ## Documentation
 

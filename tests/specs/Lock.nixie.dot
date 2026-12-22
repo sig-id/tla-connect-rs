@@ -1,0 +1,116 @@
+strict digraph DiskGraph {
+nodesep=0.35;
+subgraph cluster_graph {
+color="white";
+0 [label="/\\ answer = \"none\"\n/\\ holder = \"none\"\n/\\ waiting = {}",style = filled]
+1 [label="/\\ answer = \"ok\"\n/\\ holder = \"a\"\n/\\ waiting = {}"]
+0 -> 1 [label="Acquire",color="black",fontcolor="black"];
+2 [label="/\\ answer = \"not_held\"\n/\\ holder = \"none\"\n/\\ waiting = {}"]
+0 -> 2 [label="Release",color="black",fontcolor="black"];
+3 [label="/\\ answer = \"ok\"\n/\\ holder = \"b\"\n/\\ waiting = {}"]
+0 -> 3 [label="Acquire",color="black",fontcolor="black"];
+0 -> 2 [label="Release",color="black",fontcolor="black"];
+4 [label="/\\ answer = \"held_already\"\n/\\ holder = \"a\"\n/\\ waiting = {}"]
+1 -> 4 [label="Acquire",color="black",fontcolor="black"];
+5 [label="/\\ answer = \"ok\"\n/\\ holder = \"none\"\n/\\ waiting = {}"]
+1 -> 5 [label="Release",color="black",fontcolor="black"];
+6 [label="/\\ answer = \"wait\"\n/\\ holder = \"a\"\n/\\ waiting = {\"b\"}"]
+1 -> 6 [label="Acquire",color="black",fontcolor="black"];
+7 [label="/\\ answer = \"not_held\"\n/\\ holder = \"a\"\n/\\ waiting = {}"]
+1 -> 7 [label="Release",color="black",fontcolor="black"];
+2 -> 1 [label="Acquire",color="black",fontcolor="black"];
+2 -> 2 [label="Release",color="black",fontcolor="black"];
+2 -> 3 [label="Acquire",color="black",fontcolor="black"];
+2 -> 2 [label="Release",color="black",fontcolor="black"];
+8 [label="/\\ answer = \"wait\"\n/\\ holder = \"b\"\n/\\ waiting = {\"a\"}"]
+3 -> 8 [label="Acquire",color="black",fontcolor="black"];
+9 [label="/\\ answer = \"not_held\"\n/\\ holder = \"b\"\n/\\ waiting = {}"]
+3 -> 9 [label="Release",color="black",fontcolor="black"];
+10 [label="/\\ answer = \"held_already\"\n/\\ holder = \"b\"\n/\\ waiting = {}"]
+3 -> 10 [label="Acquire",color="black",fontcolor="black"];
+3 -> 5 [label="Release",color="black",fontcolor="black"];
+4 -> 4 [label="Acquire",color="black",fontcolor="black"];
+4 -> 5 [label="Release",color="black",fontcolor="black"];
+4 -> 6 [label="Acquire",color="black",fontcolor="black"];
+4 -> 7 [label="Release",color="black",fontcolor="black"];
+5 -> 1 [label="Acquire",color="black",fontcolor="black"];
+5 -> 2 [label="Release",color="black",fontcolor="black"];
+5 -> 3 [label="Acquire",color="black",fontcolor="black"];
+5 -> 2 [label="Release",color="black",fontcolor="black"];
+11 [label="/\\ answer = \"held_already\"\n/\\ holder = \"a\"\n/\\ waiting = {\"b\"}"]
+6 -> 11 [label="Acquire",color="black",fontcolor="black"];
+12 [label="/\\ answer = \"ok\"\n/\\ holder = \"none\"\n/\\ waiting = {\"b\"}"]
+6 -> 12 [label="Release",color="black",fontcolor="black"];
+6 -> 6 [label="Acquire",color="black",fontcolor="black"];
+13 [label="/\\ answer = \"not_held\"\n/\\ holder = \"a\"\n/\\ waiting = {\"b\"}"]
+6 -> 13 [label="Release",color="black",fontcolor="black"];
+7 -> 4 [label="Acquire",color="black",fontcolor="black"];
+7 -> 5 [label="Release",color="black",fontcolor="black"];
+7 -> 6 [label="Acquire",color="black",fontcolor="black"];
+7 -> 7 [label="Release",color="black",fontcolor="black"];
+8 -> 8 [label="Acquire",color="black",fontcolor="black"];
+14 [label="/\\ answer = \"not_held\"\n/\\ holder = \"b\"\n/\\ waiting = {\"a\"}"]
+8 -> 14 [label="Release",color="black",fontcolor="black"];
+15 [label="/\\ answer = \"held_already\"\n/\\ holder = \"b\"\n/\\ waiting = {\"a\"}"]
+8 -> 15 [label="Acquire",color="black",fontcolor="black"];
+16 [label="/\\ answer = \"ok\"\n/\\ holder = \"none\"\n/\\ waiting = {\"a\"}"]
+8 -> 16 [label="Release",color="black",fontcolor="black"];
+9 -> 8 [label="Acquire",color="black",fontcolor="black"];
+9 -> 9 [label="Release",color="black",fontcolor="black"];
+9 -> 10 [label="Acquire",color="black",fontcolor="black"];
+9 -> 5 [label="Release",color="black",fontcolor="black"];
+10 -> 8 [label="Acquire",color="black",fontcolor="black"];
+10 -> 9 [label="Release",color="black",fontcolor="black"];
+10 -> 10 [label="Acquire",color="black",fontcolor="black"];
+10 -> 5 [label="Release",color="black",fontcolor="black"];
+11 -> 11 [label="Acquire",color="black",fontcolor="black"];
+11 -> 12 [label="Release",color="black",fontcolor="black"];
+11 -> 6 [label="Acquire",color="black",fontcolor="black"];
+11 -> 13 [label="Release",color="black",fontcolor="black"];
+17 [label="/\\ answer = \"ok\"\n/\\ holder = \"a\"\n/\\ waiting = {\"b\"}"]
+12 -> 17 [label="Acquire",color="black",fontcolor="black"];
+18 [label="/\\ answer = \"not_held\"\n/\\ holder = \"none\"\n/\\ waiting = {\"b\"}"]
+12 -> 18 [label="Release",color="black",fontcolor="black"];
+12 -> 3 [label="Acquire",color="black",fontcolor="black"];
+12 -> 18 [label="Release",color="black",fontcolor="black"];
+13 -> 11 [label="Acquire",color="black",fontcolor="black"];
+13 -> 12 [label="Release",color="black",fontcolor="black"];
+13 -> 6 [label="Acquire",color="black",fontcolor="black"];
+13 -> 13 [label="Release",color="black",fontcolor="black"];
+14 -> 8 [label="Acquire",color="black",fontcolor="black"];
+14 -> 14 [label="Release",color="black",fontcolor="black"];
+14 -> 15 [label="Acquire",color="black",fontcolor="black"];
+14 -> 16 [label="Release",color="black",fontcolor="black"];
+15 -> 8 [label="Acquire",color="black",fontcolor="black"];
+15 -> 14 [label="Release",color="black",fontcolor="black"];
+15 -> 15 [label="Acquire",color="black",fontcolor="black"];
+15 -> 16 [label="Release",color="black",fontcolor="black"];
+16 -> 1 [label="Acquire",color="black",fontcolor="black"];
+19 [label="/\\ answer = \"not_held\"\n/\\ holder = \"none\"\n/\\ waiting = {\"a\"}"]
+16 -> 19 [label="Release",color="black",fontcolor="black"];
+20 [label="/\\ answer = \"ok\"\n/\\ holder = \"b\"\n/\\ waiting = {\"a\"}"]
+16 -> 20 [label="Acquire",color="black",fontcolor="black"];
+16 -> 19 [label="Release",color="black",fontcolor="black"];
+17 -> 11 [label="Acquire",color="black",fontcolor="black"];
+17 -> 12 [label="Release",color="black",fontcolor="black"];
+17 -> 6 [label="Acquire",color="black",fontcolor="black"];
+17 -> 13 [label="Release",color="black",fontcolor="black"];
+18 -> 17 [label="Acquire",color="black",fontcolor="black"];
+18 -> 18 [label="Release",color="black",fontcolor="black"];
+18 -> 3 [label="Acquire",color="black",fontcolor="black"];
+18 -> 18 [label="Release",color="black",fontcolor="black"];
+19 -> 1 [label="Acquire",color="black",fontcolor="black"];
+19 -> 19 [label="Release",color="black",fontcolor="black"];
+19 -> 20 [label="Acquire",color="black",fontcolor="black"];
+19 -> 19 [label="Release",color="black",fontcolor="black"];
+20 -> 8 [label="Acquire",color="black",fontcolor="black"];
+20 -> 14 [label="Release",color="black",fontcolor="black"];
+20 -> 15 [label="Acquire",color="black",fontcolor="black"];
+20 -> 16 [label="Release",color="black",fontcolor="black"];
+{rank = same; 0;}
+{rank = same; 1;2;3;}
+{rank = same; 4;5;6;7;8;9;10;}
+{rank = same; 11;12;13;14;15;16;}
+{rank = same; 17;18;19;20;}
+}
+}

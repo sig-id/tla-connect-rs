@@ -120,7 +120,13 @@ pub enum Error {
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// Error while holding an implementation to a state graph.
+    #[cfg(feature = "graph")]
+    #[error("Graph error: {0}")]
+    Graph(#[from] crate::graph::GraphError),
+
     /// JSON serialization/deserialization error.
+    #[cfg(feature = "_traces")]
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 }

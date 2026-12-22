@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **State graph equality** (`graph` feature, on by default): explores an implementation
+  completely and compares it with the whole state graph that `nixie-tla` or TLC writes of a
+  spec, in both directions
 - **Feature flags**: `replay`, `trace-gen`, `trace-validation`, `rpc`, `parallel`, `full`
 - **Typed errors**: Replaced `anyhow` with `thiserror` for structured error handling
   - `ReplayError`, `TraceGenError`, `ValidationError`, `RpcError`, `DriverError`
@@ -26,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The dependencies of the trace approaches (`itf`, `serde`, `serde_json`, `similar`,
+  `tracing`) are optional. With no trace feature enabled, `Driver`, `State` and
+  `Error::Json` are gone too
+- `parallel` enables `replay`, which it needs
 - `State::from_spec` now takes `&itf::Value` instead of owned value
 - `replay_traces` now accepts `impl IntoIterator` instead of `&[Trace]`
 - `GeneratedTraces` now owns temp directory and cleans up on drop

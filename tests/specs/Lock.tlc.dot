@@ -1,0 +1,116 @@
+strict digraph DiskGraph {
+nodesep=0.35;
+subgraph cluster_graph {
+color="white";
+-2800776318194560455 [label="/\\ holder = \"none\"\n/\\ answer = \"none\"\n/\\ waiting = {}",style = filled]
+-2800776318194560455 -> 1802443464353419564 [label="Acquire",color="black",fontcolor="black"];
+1802443464353419564 [label="/\\ holder = \"a\"\n/\\ answer = \"ok\"\n/\\ waiting = {}"];
+-2800776318194560455 -> 3241235957012430652 [label="Release",color="black",fontcolor="black"];
+3241235957012430652 [label="/\\ holder = \"none\"\n/\\ answer = \"not_held\"\n/\\ waiting = {}"];
+-2800776318194560455 -> 2583206946839084495 [label="Acquire",color="black",fontcolor="black"];
+2583206946839084495 [label="/\\ holder = \"b\"\n/\\ answer = \"ok\"\n/\\ waiting = {}"];
+1802443464353419564 -> -2264648537515708654 [label="Acquire",color="black",fontcolor="black"];
+-2264648537515708654 [label="/\\ holder = \"a\"\n/\\ answer = \"held_already\"\n/\\ waiting = {}"];
+1802443464353419564 -> 6593581921391355491 [label="Release",color="black",fontcolor="black"];
+6593581921391355491 [label="/\\ holder = \"none\"\n/\\ answer = \"ok\"\n/\\ waiting = {}"];
+1802443464353419564 -> 5372769575756356449 [label="Acquire",color="black",fontcolor="black"];
+5372769575756356449 [label="/\\ holder = \"a\"\n/\\ answer = \"wait\"\n/\\ waiting = {\"b\"}"];
+1802443464353419564 -> 1172628957999691075 [label="Release",color="black",fontcolor="black"];
+1172628957999691075 [label="/\\ holder = \"a\"\n/\\ answer = \"not_held\"\n/\\ waiting = {}"];
+3241235957012430652 -> 1802443464353419564 [label="Acquire",color="black",fontcolor="black"];
+3241235957012430652 -> 3241235957012430652 [label="Release",color="black",fontcolor="black"];
+3241235957012430652 -> 2583206946839084495 [label="Acquire",color="black",fontcolor="black"];
+3241235957012430652 -> 3241235957012430652 [label="Release",color="black",fontcolor="black"];
+2583206946839084495 -> 1756779785558834984 [label="Acquire",color="black",fontcolor="black"];
+1756779785558834984 [label="/\\ holder = \"b\"\n/\\ answer = \"wait\"\n/\\ waiting = {\"a\"}"];
+2583206946839084495 -> -7963612609196300970 [label="Release",color="black",fontcolor="black"];
+-7963612609196300970 [label="/\\ holder = \"b\"\n/\\ answer = \"not_held\"\n/\\ waiting = {}"];
+2583206946839084495 -> -5161514560799579739 [label="Acquire",color="black",fontcolor="black"];
+-5161514560799579739 [label="/\\ holder = \"b\"\n/\\ answer = \"held_already\"\n/\\ waiting = {}"];
+2583206946839084495 -> 6593581921391355491 [label="Release",color="black",fontcolor="black"];
+-2264648537515708654 -> -2264648537515708654 [label="Acquire",color="black",fontcolor="black"];
+-2264648537515708654 -> 6593581921391355491 [label="Release",color="black",fontcolor="black"];
+-2264648537515708654 -> 5372769575756356449 [label="Acquire",color="black",fontcolor="black"];
+-2264648537515708654 -> 1172628957999691075 [label="Release",color="black",fontcolor="black"];
+6593581921391355491 -> 1802443464353419564 [label="Acquire",color="black",fontcolor="black"];
+6593581921391355491 -> 3241235957012430652 [label="Release",color="black",fontcolor="black"];
+6593581921391355491 -> 2583206946839084495 [label="Acquire",color="black",fontcolor="black"];
+6593581921391355491 -> 3241235957012430652 [label="Release",color="black",fontcolor="black"];
+5372769575756356449 -> 9072256164567469079 [label="Acquire",color="black",fontcolor="black"];
+9072256164567469079 [label="/\\ holder = \"a\"\n/\\ answer = \"held_already\"\n/\\ waiting = {\"b\"}"];
+5372769575756356449 -> 5268528869144783758 [label="Release",color="black",fontcolor="black"];
+5268528869144783758 [label="/\\ holder = \"none\"\n/\\ answer = \"ok\"\n/\\ waiting = {\"b\"}"];
+5372769575756356449 -> 5372769575756356449 [label="Acquire",color="black",fontcolor="black"];
+5372769575756356449 -> -1989497753159239686 [label="Release",color="black",fontcolor="black"];
+-1989497753159239686 [label="/\\ holder = \"a\"\n/\\ answer = \"not_held\"\n/\\ waiting = {\"b\"}"];
+1172628957999691075 -> -2264648537515708654 [label="Acquire",color="black",fontcolor="black"];
+1172628957999691075 -> 6593581921391355491 [label="Release",color="black",fontcolor="black"];
+1172628957999691075 -> 5372769575756356449 [label="Acquire",color="black",fontcolor="black"];
+1172628957999691075 -> 1172628957999691075 [label="Release",color="black",fontcolor="black"];
+1756779785558834984 -> 1756779785558834984 [label="Acquire",color="black",fontcolor="black"];
+1756779785558834984 -> -6223599285689724432 [label="Release",color="black",fontcolor="black"];
+-6223599285689724432 [label="/\\ holder = \"b\"\n/\\ answer = \"not_held\"\n/\\ waiting = {\"a\"}"];
+1756779785558834984 -> -6642579759738549183 [label="Acquire",color="black",fontcolor="black"];
+-6642579759738549183 [label="/\\ holder = \"b\"\n/\\ answer = \"held_already\"\n/\\ waiting = {\"a\"}"];
+1756779785558834984 -> -1405259990684554930 [label="Release",color="black",fontcolor="black"];
+-1405259990684554930 [label="/\\ holder = \"none\"\n/\\ answer = \"ok\"\n/\\ waiting = {\"a\"}"];
+-7963612609196300970 -> 1756779785558834984 [label="Acquire",color="black",fontcolor="black"];
+-7963612609196300970 -> -7963612609196300970 [label="Release",color="black",fontcolor="black"];
+-7963612609196300970 -> -5161514560799579739 [label="Acquire",color="black",fontcolor="black"];
+-7963612609196300970 -> 6593581921391355491 [label="Release",color="black",fontcolor="black"];
+-5161514560799579739 -> 1756779785558834984 [label="Acquire",color="black",fontcolor="black"];
+-5161514560799579739 -> -7963612609196300970 [label="Release",color="black",fontcolor="black"];
+-5161514560799579739 -> -5161514560799579739 [label="Acquire",color="black",fontcolor="black"];
+-5161514560799579739 -> 6593581921391355491 [label="Release",color="black",fontcolor="black"];
+9072256164567469079 -> 9072256164567469079 [label="Acquire",color="black",fontcolor="black"];
+9072256164567469079 -> 5268528869144783758 [label="Release",color="black",fontcolor="black"];
+9072256164567469079 -> 5372769575756356449 [label="Acquire",color="black",fontcolor="black"];
+9072256164567469079 -> -1989497753159239686 [label="Release",color="black",fontcolor="black"];
+5268528869144783758 -> 8475983589032944113 [label="Acquire",color="black",fontcolor="black"];
+8475983589032944113 [label="/\\ holder = \"a\"\n/\\ answer = \"ok\"\n/\\ waiting = {\"b\"}"];
+5268528869144783758 -> 7435035586997589291 [label="Release",color="black",fontcolor="black"];
+7435035586997589291 [label="/\\ holder = \"none\"\n/\\ answer = \"not_held\"\n/\\ waiting = {\"b\"}"];
+5268528869144783758 -> 2583206946839084495 [label="Acquire",color="black",fontcolor="black"];
+5268528869144783758 -> 7435035586997589291 [label="Release",color="black",fontcolor="black"];
+-1989497753159239686 -> 9072256164567469079 [label="Acquire",color="black",fontcolor="black"];
+-1989497753159239686 -> 5268528869144783758 [label="Release",color="black",fontcolor="black"];
+-1989497753159239686 -> 5372769575756356449 [label="Acquire",color="black",fontcolor="black"];
+-1989497753159239686 -> -1989497753159239686 [label="Release",color="black",fontcolor="black"];
+-6223599285689724432 -> 1756779785558834984 [label="Acquire",color="black",fontcolor="black"];
+-6223599285689724432 -> -6223599285689724432 [label="Release",color="black",fontcolor="black"];
+-6223599285689724432 -> -6642579759738549183 [label="Acquire",color="black",fontcolor="black"];
+-6223599285689724432 -> -1405259990684554930 [label="Release",color="black",fontcolor="black"];
+-6642579759738549183 -> 1756779785558834984 [label="Acquire",color="black",fontcolor="black"];
+-6642579759738549183 -> -6223599285689724432 [label="Release",color="black",fontcolor="black"];
+-6642579759738549183 -> -6642579759738549183 [label="Acquire",color="black",fontcolor="black"];
+-6642579759738549183 -> -1405259990684554930 [label="Release",color="black",fontcolor="black"];
+-1405259990684554930 -> 1802443464353419564 [label="Acquire",color="black",fontcolor="black"];
+-1405259990684554930 -> -4446006017946331157 [label="Release",color="black",fontcolor="black"];
+-4446006017946331157 [label="/\\ holder = \"none\"\n/\\ answer = \"not_held\"\n/\\ waiting = {\"a\"}"];
+-1405259990684554930 -> 5908508390645510948 [label="Acquire",color="black",fontcolor="black"];
+5908508390645510948 [label="/\\ holder = \"b\"\n/\\ answer = \"ok\"\n/\\ waiting = {\"a\"}"];
+-1405259990684554930 -> -4446006017946331157 [label="Release",color="black",fontcolor="black"];
+8475983589032944113 -> 9072256164567469079 [label="Acquire",color="black",fontcolor="black"];
+8475983589032944113 -> 5268528869144783758 [label="Release",color="black",fontcolor="black"];
+8475983589032944113 -> 5372769575756356449 [label="Acquire",color="black",fontcolor="black"];
+8475983589032944113 -> -1989497753159239686 [label="Release",color="black",fontcolor="black"];
+7435035586997589291 -> 8475983589032944113 [label="Acquire",color="black",fontcolor="black"];
+7435035586997589291 -> 7435035586997589291 [label="Release",color="black",fontcolor="black"];
+7435035586997589291 -> 2583206946839084495 [label="Acquire",color="black",fontcolor="black"];
+7435035586997589291 -> 7435035586997589291 [label="Release",color="black",fontcolor="black"];
+-4446006017946331157 -> 1802443464353419564 [label="Acquire",color="black",fontcolor="black"];
+-4446006017946331157 -> -4446006017946331157 [label="Release",color="black",fontcolor="black"];
+-4446006017946331157 -> 5908508390645510948 [label="Acquire",color="black",fontcolor="black"];
+-4446006017946331157 -> -4446006017946331157 [label="Release",color="black",fontcolor="black"];
+5908508390645510948 -> 1756779785558834984 [label="Acquire",color="black",fontcolor="black"];
+5908508390645510948 -> -6223599285689724432 [label="Release",color="black",fontcolor="black"];
+5908508390645510948 -> -6642579759738549183 [label="Acquire",color="black",fontcolor="black"];
+-2800776318194560455 -> 3241235957012430652 [label="Release",color="black",fontcolor="black"];
+5908508390645510948 -> -1405259990684554930 [label="Release",color="black",fontcolor="black"];
+{rank = same; -2800776318194560455;}
+{rank = same; 2583206946839084495;1802443464353419564;3241235957012430652;}
+{rank = same; -2264648537515708654;5372769575756356449;1756779785558834984;-7963612609196300970;6593581921391355491;-5161514560799579739;1172628957999691075;}
+{rank = same; -6642579759738549183;5268528869144783758;-1405259990684554930;-6223599285689724432;-1989497753159239686;9072256164567469079;}
+{rank = same; 8475983589032944113;7435035586997589291;-4446006017946331157;5908508390645510948;}
+}
+}

@@ -1,6 +1,6 @@
 //! tla-connect: TLA+/Apalache integration for model-based testing.
 //!
-//! Provides three complementary approaches for connecting TLA+ formal
+//! Provides four complementary approaches for connecting TLA+ formal
 //! specifications to Rust implementations:
 //!
 //! 1. **Approach 1 (Apalache -> ITF -> replay)**: Batch trace generation + replay.
@@ -16,8 +16,14 @@
 //!    Record Rust execution traces as NDJSON, then validate against a TLA+
 //!    TraceSpec using Apalache. Requires feature: `trace-validation`.
 //!
+//! 4. **Approach 4 (state graph equality)**: Exhaustive exploration of a finite
+//!    configuration. Every step of the Rust implementation is compared with the whole
+//!    state graph that `nixie-tla` or TLC writes of the specification. See [`graph`].
+//!    Requires feature: `graph`.
+//!
 //! Approaches 1 & 2 catch "implementation doesn't handle a case the spec allows."
 //! Approach 3 catches "implementation does something the spec doesn't allow."
+//! Approach 4 catches both, for every reachable state, where there are few enough to list.
 //!
 //! # Feature Flags
 //!
@@ -26,6 +32,7 @@
 //! - `trace-validation` (default): Post-hoc NDJSON trace validation
 //! - `rpc`: Interactive symbolic testing via Apalache JSON-RPC
 //! - `parallel`: Parallel trace replay using rayon
+//! - `graph` (default): Exhaustive state graph equality
 //! - `full`: Enable all features
 //!
 //! # Quick Start (Approach 1)
@@ -62,8 +69,12 @@
 //! ```
 
 mod builder;
+#[cfg(feature = "_traces")]
 pub mod driver;
 pub mod error;
+
+#[cfg(feature = "graph")]
+pub mod graph;
 
 #[cfg(feature = "replay")]
 pub mod replay;
@@ -79,7 +90,8 @@ pub mod trace_validation;
 
 mod util;
 
-// Re-export core types (always available)
+// Re-export core types
+#[cfg(feature = "_traces")]
 pub use driver::{debug_diff, Driver, ExtractState, State, Step};
 pub use error::{BuilderError, DriverError, Error, TlaResult};
 
