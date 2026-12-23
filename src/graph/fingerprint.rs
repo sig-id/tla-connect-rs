@@ -69,8 +69,20 @@ impl Hasher for Fingerprinter {
     fn write(&mut self, bytes: &[u8]) {
         // A string is written without its length, and the last word is padded.
         self.word(bytes.len() as u64);
-        let (chunks, rest) = bytes.as_chunks::<8>();
-        for chunk in chunks {
+        let (mut chunks, rest) = bytes.as_chunks::<8>();
+        if self.is_pending {
+            if let Some((first, more)) = chunks.split_first() {
+                self.word(u64::from_le_bytes(*first));
+                chunks = more;
+            }
+        }
+        // Nothing is pending here, so words go in by pairs: the same as one by one.
+        let (pairs, last) = chunks.as_chunks::<2>();
+        for [one, two] in pairs {
+            self.mix(u64::from_le_bytes(*one), u64::from_le_bytes(*two));
+        }
+        self.words += 2 * pairs.len() as u64;
+        for chunk in last {
             self.word(u64::from_le_bytes(*chunk));
         }
         if !rest.is_empty() {
@@ -215,6 +227,28 @@ mod tests {
                 for c in 0..64u64 {
                     assert!(seen.insert(fingerprint(&(a, b, Some(c), vec![a; (b % 5) as usize]))));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn bytes_are_the_words_they_hold() {
+        // Of every length, from a place where a word is pending and from one where none is.
+        for before in 0..2 {
+            for words in 0..9u64 {
+                let mut bytes = Vec::new();
+                let (mut one, mut two) = (Fingerprinter::new(), Fingerprinter::new());
+                for _ in 0..before {
+                    one.write_u64(7);
+                    two.write_u64(7);
+                }
+                two.write_u64(8 * words);
+                for word in 0..words {
+                    bytes.extend((word.wrapping_mul(KEY_A)).to_le_bytes());
+                    two.write_u64(word.wrapping_mul(KEY_A));
+                }
+                one.write(&bytes);
+                assert_eq!(one.finish128(), two.finish128(), "{before} {words}");
             }
         }
     }
