@@ -1,5 +1,6 @@
 //! The values of a TLA+ state, as `nixie-tla` and TLC print them.
 
+use super::GraphError;
 use std::borrow::Cow;
 use std::fmt;
 
@@ -143,6 +144,12 @@ impl<'a> SpecState<'a> {
         &self.vars
     }
 
+    /// A state from its variables, in any order.
+    pub fn new(mut vars: Vec<(Cow<'a, str>, SpecValue<'a>)>) -> Result<Self, GraphError> {
+        sort_fields(&mut vars).map_err(GraphError::BadDump)?;
+        Ok(Self { vars })
+    }
+
     /// Reads a state as a checker prints it: `/\ name = value` for each variable, or
     /// `name = value` alone where there is one.
     pub(super) fn parse(text: &'a str) -> Result<Self, String> {
@@ -161,7 +168,7 @@ impl<'a> SpecState<'a> {
     }
 }
 
-fn sort_fields<'a>(fields: &mut [(Cow<'a, str>, SpecValue<'a>)]) -> Result<(), String> {
+pub(super) fn sort_fields<'a>(fields: &mut [(Cow<'a, str>, SpecValue<'a>)]) -> Result<(), String> {
     if !fields.is_sorted_by(|a, b| a.0 < b.0) {
         fields.sort_by(|a, b| a.0.cmp(&b.0));
         if let Some(twice) = fields.windows(2).find(|pair| pair[0].0 == pair[1].0) {

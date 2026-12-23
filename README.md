@@ -90,7 +90,8 @@ everything, so it needs a configuration small enough to list all of its states.
 - `rpc`: Interactive symbolic testing via Apalache JSON-RPC
 - `parallel`: Parallel trace replay using rayon
 - `graph` (default): Exhaustive state graph equality. Alone, it needs no dependency but `thiserror`
-- `full`: Enable all features
+- `nixie`: The state graph from `nixie-tla` as a library, with no program to install and no file
+- `full`: Enable all features but `nixie`
 
 ## Installation
 
@@ -273,6 +274,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 difference. The digest lets ordinary tests hold the implementation to the same graph
 without a model checker: `code.check_digest(&counter, path)`.
 
+A state graph is far larger as text than in memory. With the `nixie` feature the
+specification is explored in the same process, and no text is written. This replaces
+`write_spec_graph` and `read_spec_graph`:
+
+```rust
+let spec = spec_graph(&counter, &SpecModel::new("specs/Counter.tla", "specs/Counter.cfg"))?;
+```
+
+The feature builds the whole of `nixie-tla`, so enable it for tests only. Another source of
+states and steps can fill a `SpecGraphBuilder`.
+
 Keep the last answer out of `World`. What the implementation does next cannot depend on it,
 so each world is expanded once, whatever answers lead to it, and the graph still has every
 answer. A step that changes nothing goes to `stay`, which hashes and stores no world.
@@ -285,6 +297,9 @@ both in your workspace's `Cargo.toml`:
 opt-level = 3
 [profile.dev.package.my-crate]
 opt-level = 3
+# With the `nixie` feature:
+[profile.dev.package."*"]
+opt-level = 3
 ```
 
 See `examples/graph_equality.rs` for a complete program.
@@ -293,7 +308,7 @@ See `examples/graph_equality.rs` for a complete program.
 
 - Rust 1.93 or later
 - Apalache (if using trace generation or validation features)
-- [`nixie-tla`](https://github.com/0kenx/nixie) or TLC (to write the state graph for approach 4)
+- [`nixie-tla`](https://github.com/0kenx/nixie) or TLC (to write the state graph for approach 4, unless the `nixie` feature is on)
 
 ## Documentation
 

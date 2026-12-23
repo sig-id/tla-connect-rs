@@ -1,17 +1,14 @@
 //! The state graph a model checker dumps: `nixie-tla check --engine=explicit --dump=FILE`,
 //! or TLC's `-dump dot,actionlabels`, which writes the same format.
 
-use super::fingerprint::{fingerprint, FingerprintMap, NumberMap};
+use super::fingerprint::NumberMap;
 use super::parallel::{available_threads, in_parallel};
-use super::quotient::{quotient, Edges};
-use super::value::{unescape, unescape_into};
+use super::spec_graph::{Read, SpecGraphBuilder};
+use super::value::unescape_into;
 use super::{GraphDriver, GraphError, SpecState, StateGraph};
 use std::collections::hash_map::Entry;
 use std::fs;
 use std::path::Path;
-
-/// The name both checkers give a step no named action took: `UNCHANGED vars` in `Next`.
-const NO_ACTION: &str = "Next";
 
 /// How many states a thread reads at a time.
 const CHUNK: usize = 256;
@@ -31,132 +28,41 @@ pub fn read_spec_graph<D: GraphDriver>(
 
 /// As [`read_spec_graph`], from the text of the dump.
 ///
-/// A view may leave variables of the specification out. That is sound only where they
-/// decide no step the view keeps, so it is checked: states with one view must take the
-/// same steps, at once or after steps the view does not show
-/// ([`GraphError::ViewHidesGuard`]).
-///
-/// A step under the name `Next` that leaves its state as it was is dropped: it is the
-/// specification saying that it may do nothing.
+/// The graph is made by a [`SpecGraphBuilder`], which says what is checked of it.
 pub fn parse_spec_graph<D: GraphDriver>(
     driver: &D,
     dump: &str,
 ) -> Result<StateGraph<D::View, D::Answer>, GraphError> {
     let dump = scan(dump)?;
-    type Read<D> = (
-        u128,
-        u128,
-        <D as GraphDriver>::View,
-        <D as GraphDriver>::Answer,
-    );
     let read = |nodes: &[Node<'_>]| -> Result<Vec<Read<D>>, GraphError> {
         let mut text = String::new();
-        let mut views = Vec::with_capacity(nodes.len());
+        let mut states = Vec::with_capacity(nodes.len());
         for node in nodes {
             unescape_into(node.label, &mut text);
             let state = SpecState::parse(&text)
                 .map_err(|reason| GraphError::BadDump(format!("state {}: {reason}", node.id)))?;
-            let (view, answer) = driver.spec_view(&state)?;
-            views.push((fingerprint(&view), fingerprint(&answer), view, answer));
+            states.push(Read::of(driver, &state)?);
         }
-        Ok(views)
+        Ok(states)
     };
-    let mut view_ids: FingerprintMap<u32> = FingerprintMap::default();
-    let mut answer_ids: FingerprintMap<u32> = FingerprintMap::default();
-    let mut views: Vec<D::View> = Vec::new();
-    let mut answers: Vec<D::Answer> = Vec::new();
-    let mut pairs: Vec<(u32, u32)> = Vec::with_capacity(dump.nodes.len());
-    for chunk in in_parallel(
+    let mut graph = SpecGraphBuilder::new(driver);
+    let chunks = in_parallel(
         available_threads(),
         dump.nodes.chunks(CHUNK).collect(),
         read,
-    ) {
-        for (view_print, answer_print, view, answer) in chunk? {
-            let fresh = views.len() as u32;
-            let view_at = *view_ids.entry(view_print).or_insert(fresh);
-            if view_at == fresh {
-                views.push(view);
-            }
-            let fresh = answers.len() as u32;
-            let answer_at = *answer_ids.entry(answer_print).or_insert(fresh);
-            if answer_at == fresh {
-                answers.push(answer);
-            }
-            pairs.push((view_at, answer_at));
+    );
+    let mut nodes = dump.nodes.iter();
+    for chunk in chunks {
+        for (state, node) in chunk?.into_iter().zip(nodes.by_ref()) {
+            graph.add(node.initial, state)?;
         }
     }
-    // Views and answers are numbered in their order, so that states sort as they do.
-    let (views, view_place) = super::sorted(views);
-    let (answers, answer_place) = super::sorted(answers);
-    for (view, answer) in &mut pairs {
-        *view = view_place[*view as usize];
-        *answer = answer_place[*answer as usize];
+    let mut name = String::new();
+    for (from, action, to) in &dump.edges {
+        unescape_into(action, &mut name);
+        graph.step(*from, &name, *to);
     }
-    let mut states = pairs.clone();
-    states.sort_unstable();
-    states.dedup();
-    let class: Vec<u32> = super::explore::places(&pairs, &states)
-        .into_iter()
-        .flatten()
-        .collect();
-    drop(pairs);
-
-    let mut actions = Vec::new();
-    let mut names: Vec<&str> = Vec::new();
-    let mut edges = Vec::with_capacity(dump.edges.len());
-    for (from, name, to) in &dump.edges {
-        if from == to && *name == NO_ACTION {
-            continue;
-        }
-        // There are few names, so they are looked through.
-        let action = names
-            .iter()
-            .position(|known| known == name)
-            .unwrap_or_else(|| {
-                names.push(name);
-                actions.push(unescape(name));
-                names.len() - 1
-            });
-        edges.push((*from, action as u32, *to));
-    }
-    let edges = Edges::new(dump.nodes.len(), edges);
-    let steps = quotient(&class, states.len(), &edges).map_err(|gap| {
-        let (action, to) = gap.missing[0];
-        let other = (0..class.len()).find(|s| {
-            class[*s] == class[gap.state]
-                && edges
-                    .of(*s)
-                    .iter()
-                    .any(|(a, t)| *a == action && class[*t as usize] == to)
-        });
-        let text = |at: usize| unescape(dump.nodes[at].label);
-        let (one, two) = (text(gap.state), text(other.unwrap_or(gap.state)));
-        let variables = match (SpecState::parse(&one), SpecState::parse(&two)) {
-            (Ok(one), Ok(two)) => one
-                .vars()
-                .iter()
-                .filter(|(name, value)| two.get(name) != Some(value))
-                .map(|(name, _)| name.to_string())
-                .collect(),
-            _ => Vec::new(),
-        };
-        GraphError::ViewHidesGuard {
-            state: dump.nodes[gap.state].id,
-            other: other.map_or(dump.nodes[gap.state].id, |at| dump.nodes[at].id),
-            action: actions[action as usize].clone(),
-            variables,
-        }
-    })?;
-    let init = dump
-        .nodes
-        .iter()
-        .zip(&class)
-        .filter(|(node, _)| node.initial)
-        .map(|(_, class)| *class)
-        .collect();
-    Ok(StateGraph::new(
-        views, answers, states, actions, init, steps,
-    ))
+    graph.finish_as(|state| dump.nodes[state].id)
 }
 
 struct Node<'a> {

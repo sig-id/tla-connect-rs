@@ -82,7 +82,7 @@ pub(super) fn hash_state(text: &str) -> u64 {
 }
 
 /// The hash of a graph. `init` and `steps` are places in `states`, which holds the hash of
-/// each state, and in `actions`.
+/// each state, and in `actions`. The steps out of each state are together.
 pub(super) fn hash_graph(states: &[u64], actions: &[String], init: &[u32], steps: &[Step]) -> u64 {
     // Every state has 16 digits, so lines sort as their parts do: by state, by the name
     // with what follows it, by state. `init` sorts after every digit.
@@ -97,20 +97,34 @@ pub(super) fn hash_graph(states: &[u64], actions: &[String], init: &[u32], steps
         rank[*action] = at;
     }
     let state = |at: u32| states[at as usize];
-    let mut lines: Vec<(u64, u32, u64)> = steps
-        .iter()
-        .map(|(from, action, to)| (state(*from), rank[*action as usize], state(*to)))
+    // The steps are sorted by the state they leave, so those of a state are together, and
+    // the lines are made one state after another: a sorted copy of all would be large.
+    let mut groups: Vec<(u64, &[Step])> = steps
+        .chunk_by(|one, two| one.0 == two.0)
+        .map(|group| (state(group[0].0), group))
         .collect();
-    lines.sort_unstable();
+    groups.sort_unstable_by_key(|(from, _)| *from);
     let mut init: Vec<u64> = init.iter().map(|at| state(*at)).collect();
     init.sort_unstable();
 
     let mut hash = Fnv::START;
-    for (from, action, to) in lines {
-        hash.write(&hex(from));
-        hash.write(arrows[action as usize].0.as_bytes());
-        hash.write(&hex(to));
-        hash.write(b"\n");
+    let mut lines: Vec<(u32, u64)> = Vec::new();
+    // Different states have one hash only by accident, but then their lines mix.
+    for same in groups.chunk_by(|one, two| one.0 == two.0) {
+        let from = hex(same[0].0);
+        lines.clear();
+        lines.extend(
+            same.iter()
+                .flat_map(|(_, group)| *group)
+                .map(|(_, action, to)| (rank[*action as usize], state(*to))),
+        );
+        lines.sort_unstable();
+        for (action, to) in &lines {
+            hash.write(&from);
+            hash.write(arrows[*action as usize].0.as_bytes());
+            hash.write(&hex(*to));
+            hash.write(b"\n");
+        }
     }
     for state in init {
         hash.write(b"init ");
@@ -162,6 +176,17 @@ mod tests {
                 plain(&states, &actions, init, steps)
             );
         }
+    }
+
+    #[test]
+    fn states_of_one_hash_have_their_lines_mixed() {
+        let actions = ["A", "B"].map(str::to_owned);
+        let steps = [(0, 0, 2), (0, 1, 2), (1, 0, 2), (1, 1, 0)];
+        let texts = ["a", "a", "b"];
+        assert_eq!(
+            hash_graph(&texts.map(hash_state), &actions, &[1], &steps),
+            plain(&texts, &actions, &[1], &steps)
+        );
     }
 
     #[test]

@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Steps::stay` for a step that changes nothing, `Steps::push_unanswered` for one the last
   answer outlives, and `Steps::internal`
 - `StateGraph::actions`
+- `nixie` feature: `spec_graph` takes the state graph from `nixie-tla` as a library, with no
+  program to install and no file between the two
+- `SpecGraphBuilder` makes the graph of a specification from states and steps as they come,
+  and `SpecState::new` makes a state for it. `read_spec_graph` uses it too
 
 ## [0.0.5] - 2026-12-23
 

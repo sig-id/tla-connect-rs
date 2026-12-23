@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use tla_connect::graph::{
     explore, parse_spec_graph, read_spec_graph, write_spec_graph, Checker, Digest, ExploreConfig,
-    GraphDriver, GraphError, SpecGraphConfig, SpecState, StateGraph, Steps, INTERNAL,
+    GraphDriver, GraphError, SpecGraphBuilder, SpecGraphConfig, SpecState, SpecValue, StateGraph,
+    Steps, INTERNAL,
 };
 use tla_connect::DriverError;
 
@@ -416,4 +417,90 @@ fn nixie_tla_writes_the_graph() {
 #[ignore = "needs tlc on the PATH"]
 fn tlc_writes_the_graph() {
     writes_the_fixture(Checker::Tlc);
+}
+
+#[cfg(feature = "nixie")]
+mod in_process {
+    use super::*;
+    use tla_connect::graph::{spec_graph, SpecModel};
+
+    #[test]
+    fn nixie_gives_the_graph_with_no_file() {
+        let model = SpecModel::new(specs("Lock.tla"), specs("Lock.cfg"));
+        let driver = LockDriver { fault: Fault::None };
+        assert_eq!(spec_graph(&driver, &model).unwrap(), spec());
+    }
+
+    #[test]
+    fn what_goes_wrong_is_said() {
+        let driver = LockDriver { fault: Fault::None };
+        let model = SpecModel::new(specs("Lock.tla"), specs("Lock.cfg")).max_states(3);
+        let error = spec_graph(&driver, &model).unwrap_err();
+        assert!(matches!(error, GraphError::Checker { .. }), "{error}");
+        let model = SpecModel::new(specs("Lock.tla"), specs("Missing.cfg"));
+        assert!(matches!(
+            spec_graph(&driver, &model),
+            Err(GraphError::Checker { .. })
+        ));
+        let model = SpecModel::new(specs("Lock.tla"), specs("Lock.cfg"));
+        assert!(matches!(
+            spec_graph(&Partial { holder: false }, &model),
+            Err(GraphError::ViewHidesGuard { .. })
+        ));
+    }
+}
+
+#[test]
+fn a_graph_is_built_from_states_and_steps_in_any_order() {
+    let driver = Partial { holder: true };
+    let state = |holder, answer| {
+        SpecState::new(vec![
+            ("holder".into(), SpecValue::Str(holder)),
+            ("answer".into(), SpecValue::Str(answer)),
+        ])
+        .unwrap()
+    };
+    let (free, held) = (
+        state("none".into(), "none".into()),
+        state("a".into(), "ok".into()),
+    );
+    let mut one = SpecGraphBuilder::new(&driver);
+    assert_eq!(one.state(true, &free).unwrap(), 0);
+    one.step(0, "Acquire", 1);
+    one.step(1, "Acquire", 1);
+    one.step(0, "Acquire", 1);
+    one.step(1, "Next", 1);
+    assert_eq!(one.state(false, &held).unwrap(), 1);
+    let mut two = SpecGraphBuilder::new(&driver);
+    two.state(false, &held).unwrap();
+    two.state(true, &free).unwrap();
+    two.step(1, "Acquire", 0);
+    two.step(0, "Acquire", 0);
+    let one = one.finish().unwrap();
+    assert_eq!(one, two.finish().unwrap());
+    assert_eq!((one.states().len(), one.steps().len()), (2, 2));
+}
+
+#[test]
+fn a_builder_refuses_what_is_no_graph() {
+    let driver = Partial { holder: true };
+    let state = SpecState::new(vec![
+        ("holder".into(), SpecValue::Str("a".into())),
+        ("answer".into(), SpecValue::Str("ok".into())),
+    ])
+    .unwrap();
+    let refused = |graph: SpecGraphBuilder<'_, Partial>, reason: &str| {
+        let error = graph.finish().unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
+    };
+    refused(SpecGraphBuilder::new(&driver), "initial");
+    let mut graph = SpecGraphBuilder::new(&driver);
+    graph.state(true, &state).unwrap();
+    graph.step(0, "Acquire", 7);
+    refused(graph, "state 7");
+    let twice = vec![
+        ("n".into(), SpecValue::Int(1)),
+        ("n".into(), SpecValue::Int(2)),
+    ];
+    assert!(SpecState::new(twice).is_err());
 }

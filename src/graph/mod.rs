@@ -11,6 +11,7 @@
 //!
 //! 1. A checker writes the state graph of the specification: `write_spec_graph` runs
 //!    `nixie-tla` (or TLC) for it.
+//!    With the `nixie` feature, `spec_graph` does this and the next in one, with no file.
 //! 2. [`read_spec_graph`] reads it, and [`explore`] explores the implementation.
 //! 3. [`Exploration::compare`] holds one to the other.
 //! 4. [`Agreement::write_digest`] keeps a digest of the graph, and
@@ -86,8 +87,11 @@ mod digest;
 mod dot;
 mod explore;
 mod fingerprint;
+#[cfg(feature = "nixie")]
+mod nixie;
 mod parallel;
 mod quotient;
+mod spec_graph;
 mod value;
 mod walk;
 
@@ -95,6 +99,9 @@ pub use checker::{write_spec_graph, Checker, SpecGraphConfig, SpecGraphConfigBui
 pub use digest::Digest;
 pub use dot::{parse_spec_graph, read_spec_graph};
 pub use explore::{explore, Agreement, Exploration, ExploreConfig, Steps};
+#[cfg(feature = "nixie")]
+pub use nixie::{spec_graph, SpecModel};
+pub use spec_graph::SpecGraphBuilder;
 pub use value::{SpecState, SpecValue};
 
 use crate::error::DriverError;
