@@ -1,17 +1,18 @@
 [package]
 name = "tla-connect"
-version = "0.0.4"
+version = "0.0.5"
 description = "TLA+/Apalache integration for model-based testing"
 authors = ["nxbrain"]
 edition = "2021"
 rust-version = "1.93"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/wiggum-cc/tla-connect"
-homepage = "https://github.com/wiggum-cc/tla-connect"
+repository = "https://github.com/sig-id/tla-connect-rs"
+homepage = "https://github.com/sig-id/tla-connect-rs"
 documentation = "https://docs.rs/tla-connect"
 readme = "README.md"
 keywords = ["tla", "apalache", "model-checking", "testing", "verification"]
 categories = ["development-tools::testing", "science"]
+exclude = [".claude/", ".envrc", "flake.nix", "flake.lock"]
 
 [features]
 default = ["replay", "trace-gen", "trace-validation", "graph"]
