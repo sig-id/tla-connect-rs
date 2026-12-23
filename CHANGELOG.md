@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`GraphDriver` has the last answer as a type of its own**, `Answer`, apart from `World`
+  and `View`. A world is expanded once instead of once for each answer that leads to it.
+  `Steps::push` takes the answer, and `init`, `spec_view`, `show` and `owed` have it too
+- `StateGraph::states` and `initial_states` give a view and an answer, and `steps` gives
+  places in `states` and `actions`
+- `Exploration::worlds`, and the limit of `ExploreConfig`, count worlds without answers
+
+### Added
+
+- `Steps::stay` for a step that changes nothing, `Steps::push_unanswered` for one the last
+  answer outlives, and `Steps::internal`
+- `StateGraph::actions`
+
 ## [0.0.5] - 2026-12-23
 
 ### Added

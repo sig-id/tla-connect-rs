@@ -23,28 +23,28 @@ struct Counter {
 }
 
 impl GraphDriver for Counter {
-    type World = (u8, &'static str);
-    type View = (i64, String);
+    type World = u8;
+    type Answer = String;
+    type View = i64;
 
-    fn init(&self) -> Vec<Self::World> {
-        vec![(0, "none")]
+    fn init(&self) -> Vec<(u8, String)> {
+        vec![(0, "none".to_owned())]
     }
 
-    fn steps(&self, (n, _): &Self::World, steps: &mut Steps<'_, Self::World>) {
-        // A refusal is a step too: the answer is what tells it apart.
-        let next = if *n < self.max {
-            (n + 1, "ok")
+    fn steps(&self, n: &u8, steps: &mut Steps<'_, u8, String>) {
+        if *n < self.max {
+            steps.push("Increment", "ok".to_owned(), n + 1);
         } else {
-            (*n, "full")
-        };
-        steps.push("Increment", next);
+            // A refusal is a step too: the answer is what tells it apart.
+            steps.stay("Increment", "full".to_owned());
+        }
     }
 
-    fn view(&self, (n, answer): &Self::World) -> Self::View {
-        (i64::from(*n), (*answer).to_owned())
+    fn view(&self, n: &u8) -> i64 {
+        i64::from(*n)
     }
 
-    fn spec_view(&self, state: &SpecState<'_>) -> Result<Self::View, DriverError> {
+    fn spec_view(&self, state: &SpecState<'_>) -> Result<(i64, String), DriverError> {
         let n = state.get("n").and_then(|n| n.as_int());
         let answer = state.get("answer").and_then(|a| a.as_str());
         n.zip(answer.map(str::to_owned))

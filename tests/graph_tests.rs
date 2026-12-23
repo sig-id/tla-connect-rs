@@ -1,5 +1,6 @@
 //! A lock held to `tests/specs/Lock.tla`, and broken locks that must be refused.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use tla_connect::graph::{
     explore, parse_spec_graph, read_spec_graph, write_spec_graph, Checker, Digest, ExploreConfig,
@@ -37,57 +38,52 @@ const CLIENTS: [&str; 2] = ["a", "b"];
 struct Lock {
     holder: Option<&'static str>,
     queue: Vec<&'static str>,
-    answer: &'static str,
     /// Something was written that is not flushed yet: the specification has no such thing.
     dirty: bool,
     calls: u64,
 }
 
-type View = (String, Vec<String>, String);
+type View = (String, Vec<String>);
+type Graph = StateGraph<View, String>;
 
 impl LockDriver {
-    fn acquire(&self, lock: &Lock, client: &'static str) -> Option<Lock> {
+    fn acquire(&self, lock: &Lock, client: &'static str) -> Option<(&'static str, Lock)> {
         let mut next = lock.clone();
-        match lock.holder {
+        let answer = match lock.holder {
             None => {
                 next.holder = Some(client);
                 next.queue.retain(|c| *c != client);
-                next.answer = "ok";
+                "ok"
             }
-            Some(holder) if holder == client => {
-                if self.fault == Fault::ForgetsHeldAlready {
-                    return None;
-                }
-                next.answer = if self.fault == Fault::WrongRefusal {
-                    "not_held"
-                } else {
-                    "held_already"
-                };
-            }
+            Some(holder) if holder == client => match self.fault {
+                Fault::ForgetsHeldAlready => return None,
+                Fault::WrongRefusal => "not_held",
+                _ => "held_already",
+            },
             Some(_) => {
                 if !next.queue.contains(&client) {
                     next.queue.push(client);
                 }
-                next.answer = "wait";
+                "wait"
             }
-        }
-        Some(self.called(next))
+        };
+        Some((answer, self.called(next)))
     }
 
-    fn release(&self, lock: &Lock, client: &'static str) -> Option<Lock> {
+    fn release(&self, lock: &Lock, client: &'static str) -> Option<(&'static str, Lock)> {
         let mut next = lock.clone();
         if self.fault == Fault::StuckOnceFlushed && !lock.dirty && lock.holder == Some(client) {
             return None;
         }
-        if lock.holder == Some(client)
+        let answer = if lock.holder == Some(client)
             || (self.fault == Fault::ReleasesForOthers && lock.holder.is_some())
         {
             next.holder = None;
-            next.answer = "ok";
+            "ok"
         } else {
-            next.answer = "not_held";
-        }
-        Some(self.called(next))
+            "not_held"
+        };
+        Some((answer, self.called(next)))
     }
 
     fn called(&self, mut lock: Lock) -> Lock {
@@ -99,25 +95,26 @@ impl LockDriver {
 
 impl GraphDriver for LockDriver {
     type World = Lock;
+    type Answer = String;
     type View = View;
 
-    fn init(&self) -> Vec<Lock> {
-        vec![Lock {
+    fn init(&self) -> Vec<(Lock, String)> {
+        let lock = Lock {
             holder: (self.fault == Fault::StartsHeld).then_some("a"),
             queue: Vec::new(),
-            answer: "none",
             dirty: false,
             calls: 0,
-        }]
+        };
+        vec![(lock, "none".to_owned())]
     }
 
-    fn steps(&self, lock: &Lock, steps: &mut Steps<'_, Lock>) {
+    fn steps(&self, lock: &Lock, steps: &mut Steps<'_, Lock, String>) {
         for client in CLIENTS {
-            if let Some(next) = self.acquire(lock, client) {
-                steps.push("Acquire", next);
+            if let Some((answer, next)) = self.acquire(lock, client) {
+                steps.push("Acquire", answer.to_owned(), next);
             }
-            if let Some(next) = self.release(lock, client) {
-                steps.push("Release", next);
+            if let Some((answer, next)) = self.release(lock, client) {
+                steps.push("Release", answer.to_owned(), next);
             }
         }
         if lock.dirty {
@@ -126,21 +123,17 @@ impl GraphDriver for LockDriver {
             if self.fault == Fault::FlushDropsTheLock {
                 next.holder = None;
             }
-            steps.push(INTERNAL, next);
+            steps.internal(next);
         }
     }
 
     fn view(&self, lock: &Lock) -> View {
         let mut waiting: Vec<String> = lock.queue.iter().map(|c| (*c).to_owned()).collect();
         waiting.sort();
-        (
-            lock.holder.unwrap_or("none").to_owned(),
-            waiting,
-            lock.answer.to_owned(),
-        )
+        (lock.holder.unwrap_or("none").to_owned(), waiting)
     }
 
-    fn spec_view(&self, state: &SpecState<'_>) -> Result<View, DriverError> {
+    fn spec_view(&self, state: &SpecState<'_>) -> Result<(View, String), DriverError> {
         let text = |name: &str| {
             let value = state.get(name).and_then(|v| v.as_str());
             value
@@ -154,7 +147,7 @@ impl GraphDriver for LockDriver {
             .map(str::to_owned)
             .collect();
         waiting.sort();
-        Ok((text("holder")?, waiting, text("answer")?))
+        Ok(((text("holder")?, waiting), text("answer")?))
     }
 
     fn inspect(&self, lock: &Lock) {
@@ -168,7 +161,7 @@ fn specs(file: &str) -> PathBuf {
         .join(file)
 }
 
-fn spec() -> StateGraph<View> {
+fn spec() -> Graph {
     read_spec_graph(&LockDriver { fault: Fault::None }, &specs("Lock.nixie.dot")).unwrap()
 }
 
@@ -185,16 +178,19 @@ fn the_lock_is_its_specification() {
 
     let driver = LockDriver { fault: Fault::None };
     let code = explore(&driver, &ExploreConfig::new(1000)).unwrap();
-    // What is not flushed makes more worlds than the specification has states.
-    assert!(code.worlds() > 21, "{}", code.worlds());
+    // What is not flushed makes two worlds of each view, and the answers make none.
+    let views: BTreeSet<&View> = code.graph().states().map(|(view, _)| view).collect();
+    assert_eq!(code.worlds(), 2 * views.len());
+    assert!(code.worlds() < 21, "{}", code.worlds());
     assert!(code.worlds_with_hidden_steps() > 0);
     assert_eq!(code.graph(), &spec());
     assert_eq!(code.graph().initial_states().count(), 1);
     assert_eq!(code.graph().steps().len(), digest.steps);
     assert!(code
         .graph()
-        .steps()
-        .all(|(_, action, _)| action != INTERNAL));
+        .actions()
+        .iter()
+        .all(|action| action != INTERNAL));
 }
 
 #[test]
@@ -221,7 +217,7 @@ fn every_broken_lock_is_refused_for_what_is_wrong_with_it() {
     differs(
         Fault::ReleasesForOthers,
         "the specification reaches states the implementation does not",
-        "(\"a\", [], \"not_held\")",
+        "(\"a\", []) \"not_held\"",
     );
     differs(Fault::ForgetsHeldAlready, missing, "Acquire from");
     differs(
@@ -233,7 +229,7 @@ fn every_broken_lock_is_refused_for_what_is_wrong_with_it() {
     differs(
         Fault::StartsHeld,
         "the implementation starts in states the specification does not",
-        "(\"a\", [], \"none\")",
+        "(\"a\", []) \"none\"",
     );
     differs(Fault::FlushDropsTheLock, extra, " from ");
 }
@@ -312,15 +308,16 @@ struct Partial {
 
 impl GraphDriver for Partial {
     type World = ();
-    type View = (Option<String>, String);
-    fn init(&self) -> Vec<()> {
+    type Answer = String;
+    type View = Option<String>;
+    fn init(&self) -> Vec<((), String)> {
         Vec::new()
     }
-    fn steps(&self, (): &(), _: &mut Steps<'_, ()>) {}
+    fn steps(&self, (): &(), _: &mut Steps<'_, (), String>) {}
     fn view(&self, (): &()) -> Self::View {
         unreachable!()
     }
-    fn spec_view(&self, state: &SpecState<'_>) -> Result<Self::View, DriverError> {
+    fn spec_view(&self, state: &SpecState<'_>) -> Result<(Self::View, String), DriverError> {
         let text = |name: &str| state.get(name).unwrap().as_str().unwrap().to_owned();
         Ok((self.holder.then(|| text("holder")), text("answer")))
     }

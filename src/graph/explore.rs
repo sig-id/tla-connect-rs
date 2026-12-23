@@ -2,7 +2,8 @@
 
 use super::fingerprint::{fingerprint, FingerprintMap};
 use super::parallel::{available_threads, in_parallel};
-use super::quotient::{quotient, Edges};
+use super::quotient::Edges;
+use super::walk::{Label, Walk};
 use super::{Digest, GraphDriver, GraphError, StateGraph, Step, INTERNAL};
 use std::collections::hash_map::Entry;
 use std::collections::VecDeque;
@@ -14,16 +15,17 @@ use std::path::Path;
 const SHOWN: usize = 3;
 
 /// How many worlds a thread takes at a time.
-const CHUNK: usize = 32;
+const CHUNK: usize = 16;
 /// How many chunks for each thread are expanded before what they found is numbered. More
 /// of them keep the threads busier, and hold more worlds at once.
-const CHUNKS_PER_THREAD: usize = 8;
+const CHUNKS_PER_THREAD: usize = 4;
 
 /// The bounds of an exploration.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ExploreConfig {
-    /// How many worlds may be found. One more is an error, never a partial result.
+    /// How many worlds may be found, answers apart. One more is an error, never a partial
+    /// result.
     pub max_states: usize,
     /// How many threads call the driver. The result is the same for any number.
     pub threads: usize,
@@ -48,41 +50,39 @@ impl ExploreConfig {
 
 /// Everything an implementation can do, read through its view.
 #[derive(Debug)]
-pub struct Exploration<V> {
-    graph: StateGraph<V>,
+pub struct Exploration<V, A> {
+    graph: StateGraph<V, A>,
+    walk: Walk,
     hidden: usize,
-    /// The place in `graph.states` of the view of each world.
-    class: Vec<u32>,
-    /// The steps of each world. Actions are places in `names`.
-    edges: Edges,
-    names: Vec<&'static str>,
-    /// The world and the action each world was first reached by; `None` for an initial one.
-    parent: Vec<Option<(u32, u32)>>,
     threads: usize,
 }
 
 /// Explores the implementation completely, breadth first.
 ///
-/// Worlds with one view must take the same steps, at once or after steps the view does not
-/// show ([`GraphError::NotUniform`]): otherwise some world would lack a step, and the graph
-/// of views would hide it.
+/// A world is expanded once, however many answers lead to it: what it does next does not
+/// depend on them. The graph has a state for each view and answer that are reached together.
+///
+/// States with one view and one answer must take the same steps, at once or after steps the
+/// view does not show ([`GraphError::NotUniform`]): otherwise some world would lack a step,
+/// and the graph of views would hide it.
 ///
 /// A world is kept as a hash of 128 bits. Among a hundred million worlds, the chance that
 /// any two are mistaken for one is about 10⁻²³.
 pub fn explore<D: GraphDriver>(
     driver: &D,
     config: &ExploreConfig,
-) -> Result<Exploration<D::View>, GraphError> {
+) -> Result<Exploration<D::View, D::Answer>, GraphError> {
     let threads = config.threads.max(1);
     let mut search = Search {
         limit: config.max_states.min(u32::MAX as usize),
         found: FingerprintMap::default(),
-        parent: Vec::new(),
         queue: VecDeque::new(),
     };
+    let mut labels = Labels::default();
     let mut init = Vec::new();
-    for world in driver.init() {
-        init.push(search.number(fingerprint(&world), None, world)?);
+    for (world, answer) in driver.init() {
+        let world = search.number(fingerprint(&world), world)?;
+        init.push((world, labels.answer(answer)));
     }
     if init.is_empty() {
         return Err(GraphError::NoInitialState);
@@ -91,7 +91,6 @@ pub fn explore<D: GraphDriver>(
     let mut views: Vec<D::View> = Vec::new();
     let mut view_ids: FingerprintMap<u32> = FingerprintMap::default();
     let mut class: Vec<u32> = Vec::new();
-    let mut names = Names::default();
     let mut edges = Edges::default();
     // Worlds are expanded a batch at a time, by all threads, and what they found is
     // numbered by this one, in the order of the queue. So every world has the number a
@@ -111,8 +110,16 @@ pub fn explore<D: GraphDriver>(
         let found = &search.found;
         let expanded = in_parallel(threads, chunks, |chunk| expand(driver, found, chunk));
         for expanded in expanded {
+            let label: Vec<u32> = expanded
+                .labels
+                .into_iter()
+                .map(|(action, answer)| labels.label(action, answer))
+                .collect();
+            let mut new = Vec::with_capacity(expanded.new.len());
+            for (print, world) in expanded.new {
+                new.push(search.number(print, world)?);
+            }
             let mut steps = expanded.steps.into_iter();
-            let mut new = expanded.new.into_iter();
             let mut start = 0;
             for (view, print, end) in expanded.worlds {
                 let from = class.len() as u32;
@@ -123,73 +130,79 @@ pub fn explore<D: GraphDriver>(
                 }
                 class.push(at);
                 for (name, reached) in steps.by_ref().take(end - start) {
-                    let action = names.id(name);
                     let to = match reached {
+                        Reached::Same => from,
                         Reached::Known(at) => at,
-                        // `Steps::push` keeps a world for each of these.
-                        Reached::New(print) => match new.next() {
-                            Some(world) => search.number(print, Some((from, action)), world)?,
-                            None => unreachable!("a step without its world"),
-                        },
+                        Reached::New(at) => new[at as usize],
                     };
-                    edges.push(action, to);
+                    edges.push(label[name as usize], to);
                 }
                 edges.end_state();
                 start = end;
             }
         }
     }
-    let Search { parent, found, .. } = search;
-    drop((found, view_ids));
-    // From here on views and actions are numbered in their order, as the graph has them.
-    let (views, view_place) = super::sorted(views);
-    for at in &mut class {
-        *at = view_place[*at as usize];
-    }
-    let (names, name_place) = super::sorted(names.0);
-    edges.rename(&name_place);
-    let parent: Vec<Option<(u32, u32)>> = parent
-        .into_iter()
-        .map(|from| from.map(|(world, action)| (world, name_place[action as usize])))
-        .collect();
+    drop((search, view_ids));
 
-    let owed = |from: u32, action: u32, to: u32| {
-        driver.owed(
-            &views[from as usize],
-            names[action as usize],
-            &views[to as usize],
-        )
+    // From here on views, answers and actions are numbered in their order, as the graph
+    // has them.
+    let (views, place) = super::sorted(views);
+    for at in &mut class {
+        *at = place[*at as usize];
+    }
+    let (answers, answer_place) = super::sorted(labels.answers);
+    let (names, name_place) = super::sorted(labels.names);
+    let labels = labels
+        .labels
+        .into_iter()
+        .map(|label| Label {
+            action: name_place[label.action as usize],
+            answer: label.answer.map(|at| answer_place[at as usize]),
+        })
+        .collect();
+    for (_, answer) in &mut init {
+        *answer = answer_place[*answer as usize];
+    }
+    let walk = Walk {
+        init,
+        class,
+        edges,
+        labels,
+        names,
     };
-    let (mut steps, hidden) =
-        quotient(&class, views.len(), &edges, owed).map_err(|gap| GraphError::NotUniform {
-            view: driver.show(&views[class[gap.state] as usize]),
+    let owed = |from: (u32, u32), action: u32, to: (u32, u32)| {
+        let state = |(view, answer): (u32, u32)| (&views[view as usize], &answers[answer as usize]);
+        driver.owed(state(from), walk.names[action as usize], state(to))
+    };
+    let quotient = walk.quotient(views.len(), owed)?.map_err(|gap| {
+        let show = |(view, answer): (u32, u32)| {
+            driver.show(&views[view as usize], &answers[answer as usize])
+        };
+        GraphError::NotUniform {
+            view: show(gap.state),
             missing: gap
                 .missing
                 .iter()
                 .take(SHOWN)
                 .map(|(action, to)| {
-                    format!(
-                        "\n  {} to {}",
-                        names[*action as usize],
-                        driver.show(&views[*to as usize])
-                    )
+                    format!("\n  {} to {}", walk.names[*action as usize], show(*to))
                 })
                 .collect(),
-            path: path(&parent, &names, gap.state),
-        })?;
-    steps.retain(|(from, action, to)| from != to || names[*action as usize] != INTERNAL);
-    let init = init
-        .into_iter()
-        .map(|world| class[world as usize])
-        .collect();
-    let actions = names.iter().map(|name| (*name).to_owned()).collect();
+            path: walk.path_to(|world, answer| (world, answer) == gap.world),
+        }
+    })?;
+    let actions = walk.names.iter().map(|name| (*name).to_owned()).collect();
     Ok(Exploration {
-        graph: StateGraph::new(views, actions, init, steps),
-        hidden,
-        class,
-        edges,
-        names,
-        parent,
+        graph: StateGraph::new(
+            views,
+            answers,
+            quotient.states,
+            actions,
+            quotient.init,
+            quotient.steps,
+        ),
+        walk,
+        hidden: quotient.hidden,
         threads,
     })
 }
@@ -198,18 +211,12 @@ pub fn explore<D: GraphDriver>(
 struct Search<W> {
     limit: usize,
     found: FingerprintMap<u32>,
-    parent: Vec<Option<(u32, u32)>>,
     queue: VecDeque<W>,
 }
 
 impl<W> Search<W> {
     /// The number of a world, which is a new one where it was not found before.
-    fn number(
-        &mut self,
-        print: u128,
-        from: Option<(u32, u32)>,
-        world: W,
-    ) -> Result<u32, GraphError> {
+    fn number(&mut self, print: u128, world: W) -> Result<u32, GraphError> {
         let fresh = self.found.len();
         match self.found.entry(print) {
             Entry::Occupied(known) => Ok(*known.get()),
@@ -218,7 +225,6 @@ impl<W> Search<W> {
             }
             Entry::Vacant(place) => {
                 place.insert(fresh as u32);
-                self.parent.push(from);
                 self.queue.push_back(world);
                 Ok(fresh as u32)
             }
@@ -226,22 +232,54 @@ impl<W> Search<W> {
     }
 }
 
-/// Every name of an action, by its number. There are few, so they are looked through.
-#[derive(Default)]
-struct Names(Vec<&'static str>);
+/// Every action and answer of the steps so far, each kept once.
+struct Labels<A> {
+    names: Vec<&'static str>,
+    answers: Vec<A>,
+    answer_ids: FingerprintMap<u32>,
+    labels: Vec<Label>,
+    label_ids: std::collections::HashMap<Label, u32>,
+}
 
-impl Names {
-    fn id(&mut self, name: &'static str) -> u32 {
-        // Most often it is the same constant, which needs no look at the letters.
-        let found = self
-            .0
-            .iter()
-            .position(|known| std::ptr::eq(*known, name))
-            .or_else(|| self.0.iter().position(|known| *known == name));
-        found.unwrap_or_else(|| {
-            self.0.push(name);
-            self.0.len() - 1
-        }) as u32
+impl<A> Default for Labels<A> {
+    fn default() -> Self {
+        Self {
+            names: Vec::new(),
+            answers: Vec::new(),
+            answer_ids: FingerprintMap::default(),
+            labels: Vec::new(),
+            label_ids: std::collections::HashMap::new(),
+        }
+    }
+}
+
+impl<A: Hash> Labels<A> {
+    fn answer(&mut self, answer: A) -> u32 {
+        let fresh = self.answers.len() as u32;
+        let at = *self.answer_ids.entry(fingerprint(&answer)).or_insert(fresh);
+        if at == fresh {
+            self.answers.push(answer);
+        }
+        at
+    }
+
+    fn label(&mut self, action: &'static str, answer: Option<A>) -> u32 {
+        // There are few actions, so they are looked through.
+        let known = self.names.iter().position(|name| *name == action);
+        let action = known.unwrap_or_else(|| {
+            self.names.push(action);
+            self.names.len() - 1
+        }) as u32;
+        let label = Label {
+            action,
+            answer: answer.map(|answer| self.answer(answer)),
+        };
+        let fresh = self.labels.len() as u32;
+        let at = *self.label_ids.entry(label).or_insert(fresh);
+        if at == fresh {
+            self.labels.push(label);
+        }
+        at
     }
 }
 
@@ -250,33 +288,76 @@ impl Names {
 /// A step is hashed as it comes, and its world is dropped at once where it is known. Most
 /// are, so a driver should push each step when it has made it, and keep none.
 #[derive(Debug)]
-pub struct Steps<'a, W> {
+pub struct Steps<'a, W, A> {
     found: &'a FingerprintMap<u32>,
-    taken: Vec<(&'static str, Reached)>,
-    /// The worlds that may be new, in the order of their steps.
-    new: Vec<W>,
+    labels: Vec<(&'static str, Option<A>)>,
+    label_ids: FingerprintMap<u32>,
+    taken: Vec<(u32, Reached)>,
+    /// The worlds that may be new, each once.
+    new: Vec<(u128, W)>,
+    new_ids: FingerprintMap<u32>,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Reached {
+    /// The world the step leaves.
+    Same,
     /// A world that had its number before this batch.
     Known(u32),
-    /// The fingerprint of the next world of [`Steps::new`].
-    New(u128),
+    /// A place in [`Steps::new`].
+    New(u32),
 }
 
-impl<W: Hash> Steps<'_, W> {
-    /// Adds a step: the name of its action, or [`INTERNAL`], and the world it leads to.
-    pub fn push(&mut self, action: &'static str, world: W) {
+impl<W: Hash, A: Hash> Steps<'_, W, A> {
+    /// Adds a step: the name of its action, what it was answered and the world it leads to.
+    pub fn push(&mut self, action: &'static str, answer: A, world: W) {
+        let reached = self.reach(world);
+        self.add(action, Some(answer), reached);
+    }
+
+    /// Adds a step that leaves the world as it was, as a refusal does. It is
+    /// [`push`](Self::push) with an equal world, at no cost: the driver must be sure that
+    /// nothing changed.
+    pub fn stay(&mut self, action: &'static str, answer: A) {
+        self.add(action, Some(answer), Reached::Same);
+    }
+
+    /// Adds a step that is not answered: the last answer stands.
+    pub fn push_unanswered(&mut self, action: &'static str, world: W) {
+        let reached = self.reach(world);
+        self.add(action, None, reached);
+    }
+
+    /// Adds a step the specification knows nothing of, such as the flush of a cache.
+    ///
+    /// It may not change the view: where it does, it is reported as a step the
+    /// specification does not take. The steps of a world count for every world that reaches
+    /// it by such steps.
+    pub fn internal(&mut self, world: W) {
+        self.push_unanswered(INTERNAL, world);
+    }
+
+    fn reach(&mut self, world: W) -> Reached {
         let print = fingerprint(&world);
-        let reached = match self.found.get(&print) {
-            Some(at) => Reached::Known(*at),
-            None => {
-                self.new.push(world);
-                Reached::New(print)
-            }
-        };
-        self.taken.push((action, reached));
+        if let Some(at) = self.found.get(&print) {
+            return Reached::Known(*at);
+        }
+        let fresh = self.new.len() as u32;
+        let at = *self.new_ids.entry(print).or_insert(fresh);
+        if at == fresh {
+            self.new.push((print, world));
+        }
+        Reached::New(at)
+    }
+
+    fn add(&mut self, action: &'static str, answer: Option<A>, reached: Reached) {
+        let fresh = self.labels.len() as u32;
+        let print = fingerprint(&(action, &answer));
+        let label = *self.label_ids.entry(print).or_insert(fresh);
+        if label == fresh {
+            self.labels.push((action, answer));
+        }
+        self.taken.push((label, reached));
     }
 }
 
@@ -284,8 +365,10 @@ impl<W: Hash> Steps<'_, W> {
 struct Expanded<D: GraphDriver> {
     /// For each world its view, the fingerprint of the view, and where its steps end.
     worlds: Vec<(D::View, u128, usize)>,
-    steps: Vec<(&'static str, Reached)>,
-    new: Vec<D::World>,
+    labels: Vec<(&'static str, Option<D::Answer>)>,
+    /// Places in `labels`, and where each step leads.
+    steps: Vec<(u32, Reached)>,
+    new: Vec<(u128, D::World)>,
 }
 
 /// All that is asked of the driver about some worlds. Each world comes here once.
@@ -296,75 +379,57 @@ fn expand<D: GraphDriver>(
 ) -> Expanded<D> {
     let mut steps = Steps {
         found,
+        labels: Vec::new(),
+        label_ids: FingerprintMap::default(),
         taken: Vec::new(),
         new: Vec::new(),
+        new_ids: FingerprintMap::default(),
     };
     let expand = |world: D::World| {
         driver.inspect(&world);
         let view = driver.view(&world);
         driver.steps(&world, &mut steps);
-        (fingerprint(&view), view, steps.taken.len())
+        let print = fingerprint(&view);
+        (view, print, steps.taken.len())
     };
-    let worlds = worlds
-        .into_iter()
-        .map(expand)
-        .map(|(print, view, end)| (view, print, end))
-        .collect();
+    let worlds = worlds.into_iter().map(expand).collect();
     Expanded {
         worlds,
+        labels: steps.labels,
         steps: steps.taken,
         new: steps.new,
     }
 }
 
-/// The actions that lead to a world from an initial one: a shortest way, since the search
-/// is breadth first.
-fn path(parent: &[Option<(u32, u32)>], names: &[&'static str], world: usize) -> String {
-    let mut way = Vec::new();
-    let mut at = world;
-    // A parent is always an earlier world, so this ends.
-    while let Some((from, action)) = parent[at] {
-        way.push(match names[action as usize] {
-            INTERNAL => "(internal)",
-            name => name,
-        });
-        at = from as usize;
-    }
-    way.reverse();
-    if way.is_empty() {
-        "no step (it is initial)".to_owned()
-    } else {
-        way.join(", ")
-    }
-}
-
-impl<V: Ord + Sync> Exploration<V> {
-    /// The graph of the implementation's views.
-    pub fn graph(&self) -> &StateGraph<V> {
+impl<V: Ord + Sync, A: Ord + Sync> Exploration<V, A> {
+    /// The graph of the implementation's views and answers.
+    pub fn graph(&self) -> &StateGraph<V, A> {
         &self.graph
     }
 
-    /// How many states the implementation has, which is at least as many as its views.
+    /// How many worlds the implementation has, whatever answers lead to them.
     pub fn worlds(&self) -> usize {
-        self.class.len()
+        self.walk.class.len()
     }
 
-    /// How many of its states have a step the view does not show.
+    /// How many pairs of a world and an answer that leads to it have a step the view does
+    /// not show.
     pub fn worlds_with_hidden_steps(&self) -> usize {
         self.hidden
     }
 
     /// The digest of the graph.
-    pub fn digest<D: GraphDriver<View = V>>(&self, driver: &D) -> Digest {
-        self.graph.digest(self.threads, |view| driver.show(view))
+    pub fn digest<D: GraphDriver<View = V, Answer = A>>(&self, driver: &D) -> Digest {
+        self.graph
+            .digest(self.threads, |view, answer| driver.show(view, answer))
     }
 
     /// Holds the implementation to its specification: the same initial states, the same
     /// states and the same steps. A difference is reported with the shortest way to it.
-    pub fn compare<D: GraphDriver<View = V>>(
+    pub fn compare<D: GraphDriver<View = V, Answer = A>>(
         &self,
         driver: &D,
-        spec: &StateGraph<V>,
+        spec: &StateGraph<V, A>,
     ) -> Result<Agreement, GraphError> {
         if self.graph == *spec {
             Ok(Agreement {
@@ -377,7 +442,7 @@ impl<V: Ord + Sync> Exploration<V> {
 
     /// Holds the graph to the digest in the file at `path`, which
     /// [`Agreement::write_digest`] wrote.
-    pub fn check_digest<D: GraphDriver<View = V>>(
+    pub fn check_digest<D: GraphDriver<View = V, Answer = A>>(
         &self,
         driver: &D,
         path: &Path,
@@ -399,7 +464,11 @@ impl<V: Ord + Sync> Exploration<V> {
         }
     }
 
-    fn differences<D: GraphDriver<View = V>>(&self, driver: &D, spec: &StateGraph<V>) -> String {
+    fn differences<D: GraphDriver<View = V, Answer = A>>(
+        &self,
+        driver: &D,
+        spec: &StateGraph<V, A>,
+    ) -> String {
         let code = &self.graph;
         let mut report = String::new();
         let mut section = |title: &str, count: usize, examples: Vec<String>| {
@@ -412,14 +481,19 @@ impl<V: Ord + Sync> Exploration<V> {
         };
 
         // The place of each state and action of the one graph in the other.
-        let spec_state = places(&code.states, &spec.states);
-        let code_state = places(&spec.states, &code.states);
+        let spec_state = code.states_in(spec);
+        let code_state = spec.states_in(code);
         let spec_action = places(&code.actions, &spec.actions);
         let code_action = places(&spec.actions, &code.actions);
 
-        let reached = |view: u32| {
-            let world = self.class.iter().position(|class| *class == view);
-            world.map_or_else(String::new, |world| path(&self.parent, &self.names, world))
+        let text = |graph: &StateGraph<V, A>, at: u32| {
+            let (view, answer) = graph.state(at);
+            driver.show(view, answer)
+        };
+        let reached = |state: u32| {
+            let (view, answer) = code.states[state as usize];
+            self.walk
+                .path_to(|world, last| (self.walk.class[world as usize], last) == (view, answer))
         };
         let extra: Vec<u32> = (0..)
             .zip(&spec_state)
@@ -432,17 +506,11 @@ impl<V: Ord + Sync> Exploration<V> {
             extra
                 .iter()
                 .take(SHOWN)
-                .map(|at| {
-                    format!(
-                        "{}\n    reached by: {}",
-                        driver.show(&code.states[*at as usize]),
-                        reached(*at)
-                    )
-                })
+                .map(|at| format!("{}\n    reached by: {}", text(code, *at), reached(*at)))
                 .collect(),
         );
-        let missing: Vec<usize> = (0..spec.states.len())
-            .filter(|at| code_state[*at].is_none())
+        let missing: Vec<u32> = (0..spec.states.len() as u32)
+            .filter(|at| code_state[*at as usize].is_none())
             .collect();
         section(
             "the specification reaches states the implementation does not",
@@ -450,7 +518,7 @@ impl<V: Ord + Sync> Exploration<V> {
             missing
                 .iter()
                 .take(SHOWN)
-                .map(|at| driver.show(&spec.states[*at]))
+                .map(|at| text(spec, *at))
                 .collect(),
         );
 
@@ -478,15 +546,12 @@ impl<V: Ord + Sync> Exploration<V> {
             section(
                 title,
                 only.len(),
-                only.iter()
-                    .take(SHOWN)
-                    .map(|at| driver.show(&one.states[**at as usize]))
-                    .collect(),
+                only.iter().take(SHOWN).map(|at| text(one, **at)).collect(),
             );
         }
 
-        let only = |one: &StateGraph<V>,
-                    two: &StateGraph<V>,
+        let only = |one: &StateGraph<V, A>,
+                    two: &StateGraph<V, A>,
                     state: &[Option<u32>],
                     action: &[Option<u32>]| {
             let shared = |(from, name, to): &(u32, u32, u32)| {
@@ -503,12 +568,12 @@ impl<V: Ord + Sync> Exploration<V> {
                 .copied()
                 .collect::<Vec<_>>()
         };
-        let show = |graph: &StateGraph<V>, (from, name, to): (u32, u32, u32)| {
+        let show = |graph: &StateGraph<V, A>, (from, name, to): (u32, u32, u32)| {
             format!(
                 "{} from {}\n    to {}",
                 graph.actions[name as usize],
-                driver.show(&graph.states[from as usize]),
-                driver.show(&graph.states[to as usize])
+                text(graph, from),
+                text(graph, to)
             )
         };
         let extra = only(code, spec, &spec_state, &spec_action);
@@ -543,20 +608,24 @@ impl<V: Ord + Sync> Exploration<V> {
     /// The shortest way to a world that takes a step of the graph.
     fn way_to(&self, (from, action, to): Step) -> String {
         let name = self.graph.actions[action as usize].as_str();
-        let takes = |world: usize| {
-            self.class[world] == from
-                && self.edges.of(world).iter().any(|(action, next)| {
-                    self.names[*action as usize] == name && self.class[*next as usize] == to
+        let (from, to) = (
+            self.graph.states[from as usize],
+            self.graph.states[to as usize],
+        );
+        let walk = &self.walk;
+        walk.path_to(|world, answer| {
+            (walk.class[world as usize], answer) == from
+                && walk.edges.of(world as usize).iter().any(|(label, next)| {
+                    let label = walk.labels[*label as usize];
+                    walk.names[label.action as usize] == name
+                        && (walk.class[*next as usize], label.answer.unwrap_or(answer)) == to
                 })
-        };
-        (0..self.class.len())
-            .find(|world| takes(*world))
-            .map_or_else(String::new, |world| path(&self.parent, &self.names, world))
+        })
     }
 }
 
 /// The place in `other` of each of `items`. Both are sorted.
-fn places<T: Ord>(items: &[T], other: &[T]) -> Vec<Option<u32>> {
+pub(super) fn places<T: Ord>(items: &[T], other: &[T]) -> Vec<Option<u32>> {
     items
         .iter()
         .map(|item| other.binary_search(item).ok().map(|at| at as u32))

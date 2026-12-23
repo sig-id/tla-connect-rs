@@ -228,22 +228,24 @@ use tla_connect::DriverError;
 struct Counter { max: u8 }
 
 impl GraphDriver for Counter {
-    type World = (u8, &'static str); // the implementation's whole state
-    type View = (i64, String);       // that state as the spec sees it
+    type World = u8;      // the implementation's whole state
+    type Answer = String; // what the last call was answered
+    type View = i64;      // the state as the spec sees it
 
-    fn init(&self) -> Vec<Self::World> { vec![(0, "none")] }
+    fn init(&self) -> Vec<(u8, String)> { vec![(0, "none".into())] }
 
-    fn steps(&self, (n, _): &Self::World, steps: &mut Steps<'_, Self::World>) {
-        // A refusal is a step too: the answer tells it apart.
-        let next = if *n < self.max { (n + 1, "ok") } else { (*n, "full") };
-        steps.push("Increment", next);
+    fn steps(&self, n: &u8, steps: &mut Steps<'_, u8, String>) {
+        if *n < self.max {
+            steps.push("Increment", "ok".into(), n + 1);
+        } else {
+            // A refusal is a step too: the answer tells it apart.
+            steps.stay("Increment", "full".into());
+        }
     }
 
-    fn view(&self, (n, answer): &Self::World) -> Self::View {
-        (i64::from(*n), answer.to_string())
-    }
+    fn view(&self, n: &u8) -> i64 { i64::from(*n) }
 
-    fn spec_view(&self, state: &SpecState<'_>) -> Result<Self::View, DriverError> {
+    fn spec_view(&self, state: &SpecState<'_>) -> Result<(i64, String), DriverError> {
         let n = state.get("n").and_then(|n| n.as_int());
         let answer = state.get("answer").and_then(|a| a.as_str());
         n.zip(answer.map(str::to_owned))
@@ -270,6 +272,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `compare` fails with the shortest sequence of actions that leads to each kind of
 difference. The digest lets ordinary tests hold the implementation to the same graph
 without a model checker: `code.check_digest(&counter, path)`.
+
+Keep the last answer out of `World`. What the implementation does next cannot depend on it,
+so each world is expanded once, whatever answers lead to it, and the graph still has every
+answer. A step that changes nothing goes to `stay`, which hashes and stores no world.
 
 The driver usually costs more than the engine, and a debug build of it far more. Optimize
 both in your workspace's `Cargo.toml`:

@@ -27,8 +27,18 @@ impl Edges {
         self.steps.push((action, to));
     }
 
-    /// The state that is being added has no more steps.
+    /// The state that is being added has no more steps. Each is kept once.
     pub(super) fn end_state(&mut self) {
+        let begin = self.start[self.start.len() - 1];
+        self.steps[begin..].sort_unstable();
+        let mut kept = begin;
+        for at in begin..self.steps.len() {
+            if at == begin || self.steps[at] != self.steps[kept - 1] {
+                self.steps[kept] = self.steps[at];
+                kept += 1;
+            }
+        }
+        self.steps.truncate(kept);
         self.start.push(self.steps.len());
     }
 
@@ -55,13 +65,6 @@ impl Edges {
         &self.steps[self.start[state]..self.start[state + 1]]
     }
 
-    /// Gives every action another number.
-    pub(super) fn rename(&mut self, actions: &[u32]) {
-        for (action, _) in &mut self.steps {
-            *action = actions[*action as usize];
-        }
-    }
-
     pub(super) fn states(&self) -> usize {
         self.start.len() - 1
     }
@@ -75,18 +78,12 @@ pub(super) struct Gap {
     pub(super) missing: Vec<(u32, u32)>,
 }
 
-/// The steps `(from, action, to)` between classes, sorted, and how many states have a step
-/// inside their class to take. `class` gives the class of each state.
+/// The steps `(from, action, to)` between classes, sorted. `class` gives the class of each
+/// state.
 ///
 /// Every state of a class must take each step of the class that leaves it, at once or
-/// after steps inside the class, unless the step is not `owed`. A step inside a class is
-/// kept from the class to itself, and is owed by none.
-pub(super) fn quotient(
-    class: &[u32],
-    classes: usize,
-    edges: &Edges,
-    owed: impl Fn(u32, u32, u32) -> bool,
-) -> Result<(Vec<Step>, usize), Gap> {
+/// after steps inside the class. A step inside a class is kept from the class to itself.
+pub(super) fn quotient(class: &[u32], classes: usize, edges: &Edges) -> Result<Vec<Step>, Gap> {
     let mut steps = Vec::with_capacity(edges.steps.len());
     for state in 0..edges.states() {
         let from = class[state];
@@ -106,7 +103,6 @@ pub(super) fn quotient(
         start[at + 1] += start[at];
     }
 
-    let mut hidden = 0;
     // The state whose search saw each state last: a set that need not be emptied.
     let mut seen = vec![usize::MAX; edges.states()];
     let mut pending = Vec::new();
@@ -116,7 +112,6 @@ pub(super) fn quotient(
         takes.clear();
         seen[state] = state;
         pending.push(state);
-        let mut reached = 1;
         while let Some(at) = pending.pop() {
             for (action, to) in edges.of(at) {
                 let (to, class) = (*to as usize, class[*to as usize]);
@@ -124,24 +119,21 @@ pub(super) fn quotient(
                     takes.push((*action, class));
                 } else if seen[to] != state {
                     seen[to] = state;
-                    reached += 1;
                     pending.push(to);
                 }
             }
         }
-        hidden += usize::from(reached > 1);
         takes.sort_unstable();
         takes.dedup();
         let due = &steps[start[own as usize]..start[own as usize + 1]];
         let missing: Vec<(u32, u32)> = due
             .iter()
             .filter(|(_, action, to)| *to != own && takes.binary_search(&(*action, *to)).is_err())
-            .filter(|(from, action, to)| owed(*from, *action, *to))
             .map(|(_, action, to)| (*action, *to))
             .collect();
         if !missing.is_empty() {
             return Err(Gap { state, missing });
         }
     }
-    Ok((steps, hidden))
+    Ok(steps)
 }

@@ -21,7 +21,7 @@ const CHUNK: usize = 256;
 pub fn read_spec_graph<D: GraphDriver>(
     driver: &D,
     path: &Path,
-) -> Result<StateGraph<D::View>, GraphError> {
+) -> Result<StateGraph<D::View, D::Answer>, GraphError> {
     let text = fs::read_to_string(path).map_err(|source| GraphError::Read {
         path: path.to_owned(),
         source,
@@ -41,41 +41,65 @@ pub fn read_spec_graph<D: GraphDriver>(
 pub fn parse_spec_graph<D: GraphDriver>(
     driver: &D,
     dump: &str,
-) -> Result<StateGraph<D::View>, GraphError> {
+) -> Result<StateGraph<D::View, D::Answer>, GraphError> {
     let dump = scan(dump)?;
-    let read = |nodes: &[Node<'_>]| -> Result<Vec<(u128, D::View)>, GraphError> {
+    type Read<D> = (
+        u128,
+        u128,
+        <D as GraphDriver>::View,
+        <D as GraphDriver>::Answer,
+    );
+    let read = |nodes: &[Node<'_>]| -> Result<Vec<Read<D>>, GraphError> {
         let mut text = String::new();
         let mut views = Vec::with_capacity(nodes.len());
         for node in nodes {
             unescape_into(node.label, &mut text);
             let state = SpecState::parse(&text)
                 .map_err(|reason| GraphError::BadDump(format!("state {}: {reason}", node.id)))?;
-            let view = driver.spec_view(&state)?;
-            views.push((fingerprint(&view), view));
+            let (view, answer) = driver.spec_view(&state)?;
+            views.push((fingerprint(&view), fingerprint(&answer), view, answer));
         }
         Ok(views)
     };
-    let mut class_ids: FingerprintMap<u32> = FingerprintMap::default();
+    let mut view_ids: FingerprintMap<u32> = FingerprintMap::default();
+    let mut answer_ids: FingerprintMap<u32> = FingerprintMap::default();
     let mut views: Vec<D::View> = Vec::new();
-    let mut class = Vec::with_capacity(dump.nodes.len());
+    let mut answers: Vec<D::Answer> = Vec::new();
+    let mut pairs: Vec<(u32, u32)> = Vec::with_capacity(dump.nodes.len());
     for chunk in in_parallel(
         available_threads(),
         dump.nodes.chunks(CHUNK).collect(),
         read,
     ) {
-        for (print, view) in chunk? {
+        for (view_print, answer_print, view, answer) in chunk? {
             let fresh = views.len() as u32;
-            let at = *class_ids.entry(print).or_insert(fresh);
-            if at == fresh {
+            let view_at = *view_ids.entry(view_print).or_insert(fresh);
+            if view_at == fresh {
                 views.push(view);
             }
-            class.push(at);
+            let fresh = answers.len() as u32;
+            let answer_at = *answer_ids.entry(answer_print).or_insert(fresh);
+            if answer_at == fresh {
+                answers.push(answer);
+            }
+            pairs.push((view_at, answer_at));
         }
     }
-    let (views, place) = super::sorted(views);
-    for at in &mut class {
-        *at = place[*at as usize];
+    // Views and answers are numbered in their order, so that states sort as they do.
+    let (views, view_place) = super::sorted(views);
+    let (answers, answer_place) = super::sorted(answers);
+    for (view, answer) in &mut pairs {
+        *view = view_place[*view as usize];
+        *answer = answer_place[*answer as usize];
     }
+    let mut states = pairs.clone();
+    states.sort_unstable();
+    states.dedup();
+    let class: Vec<u32> = super::explore::places(&pairs, &states)
+        .into_iter()
+        .flatten()
+        .collect();
+    drop(pairs);
 
     let mut actions = Vec::new();
     let mut names: Vec<&str> = Vec::new();
@@ -96,7 +120,7 @@ pub fn parse_spec_graph<D: GraphDriver>(
         edges.push((*from, action as u32, *to));
     }
     let edges = Edges::new(dump.nodes.len(), edges);
-    let (steps, _) = quotient(&class, views.len(), &edges, |_, _, _| true).map_err(|gap| {
+    let steps = quotient(&class, states.len(), &edges).map_err(|gap| {
         let (action, to) = gap.missing[0];
         let other = (0..class.len()).find(|s| {
             class[*s] == class[gap.state]
@@ -130,7 +154,9 @@ pub fn parse_spec_graph<D: GraphDriver>(
         .filter(|(node, _)| node.initial)
         .map(|(_, class)| *class)
         .collect();
-    Ok(StateGraph::new(views, actions, init, steps))
+    Ok(StateGraph::new(
+        views, answers, states, actions, init, steps,
+    ))
 }
 
 struct Node<'a> {
