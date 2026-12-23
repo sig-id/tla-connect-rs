@@ -37,9 +37,9 @@ parallel = ["replay", "dep:rayon"]
 graph = []
 
 # The state graph from `nixie-tla` in this process: no program to install, no file.
-nixie = ["graph", "dep:nixie-tla", "dep:nixie-tla-check"]
+nixie = ["graph", "dep:nixie-tla", "dep:nixie-tla-explicit"]
 
-# Enable all features but `nixie`, which builds a model checker
+# Enable all features but `nixie`, which builds the state search of a model checker
 full = ["replay", "trace-gen", "trace-validation", "rpc", "parallel", "graph"]
 
 # What the approaches that follow single traces share: the `Driver` and its ITF states.
@@ -82,7 +82,7 @@ rayon = { version = "1.10", optional = true }
 
 # The explicit-state engine of `nixie-tla` (nixie feature)
 nixie-tla = { version = "0.4.7", optional = true }
-nixie-tla-check = { version = "0.4.7", optional = true }
+nixie-tla-explicit = { version = "0.4.7", optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

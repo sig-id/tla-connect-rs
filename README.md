@@ -282,7 +282,7 @@ specification is explored in the same process, and no text is written. This repl
 let spec = spec_graph(&counter, &SpecModel::new("specs/Counter.tla", "specs/Counter.cfg"))?;
 ```
 
-The feature builds the whole of `nixie-tla`, so enable it for tests only. Another source of
+The feature builds the state search of `nixie-tla`, which has no solver in it. Enable it for tests only. Another source of
 states and steps can fill a `SpecGraphBuilder`.
 
 Keep the last answer out of `World`. What the implementation does next cannot depend on it,

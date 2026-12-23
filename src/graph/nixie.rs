@@ -6,8 +6,8 @@ use super::spec_graph::{Read, SpecGraphBuilder};
 use super::value::sort_fields;
 use super::{GraphDriver, GraphError, SpecState, SpecValue, StateGraph};
 use nixie_tla::{Name, Value, MODEL_VALUE_PREFIX};
-use nixie_tla_check::explicit::graph::{state_graph, GraphSink, Model};
-use nixie_tla_check::trace::State;
+use nixie_tla_explicit::graph::{state_graph, GraphSink, Model};
+use nixie_tla_explicit::trace::State;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
