@@ -90,6 +90,7 @@ mod fingerprint;
 #[cfg(feature = "nixie")]
 mod nixie;
 mod parallel;
+mod pipeline;
 mod quotient;
 mod spec_graph;
 mod value;

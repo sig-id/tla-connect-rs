@@ -1,24 +1,19 @@
 //! The exploration of an implementation, and what it is held to.
 
 use super::fingerprint::{fingerprint, FingerprintMap};
-use super::parallel::{available_threads, in_parallel};
+use super::parallel::available_threads;
+use super::pipeline::in_order;
 use super::quotient::Edges;
 use super::walk::{Label, Walk};
 use super::{Digest, GraphDriver, GraphError, StateGraph, Step, INTERNAL};
 use std::collections::hash_map::Entry;
-use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::hash::Hash;
 use std::path::Path;
+use std::sync::{PoisonError, RwLock};
 
 /// How many differences of each kind a report shows.
 const SHOWN: usize = 3;
-
-/// How many worlds a thread takes at a time.
-const CHUNK: usize = 16;
-/// How many chunks for each thread are expanded before what they found is numbered. More
-/// of them keep the threads busier, and hold more worlds at once.
-const CHUNKS_PER_THREAD: usize = 4;
 
 /// The bounds of an exploration.
 #[derive(Debug, Clone)]
@@ -73,76 +68,36 @@ pub fn explore<D: GraphDriver>(
     config: &ExploreConfig,
 ) -> Result<Exploration<D::View, D::Answer>, GraphError> {
     let threads = config.threads.max(1);
-    let mut search = Search {
-        limit: config.max_states.min(u32::MAX as usize),
-        found: FingerprintMap::default(),
-        queue: VecDeque::new(),
-    };
-    let mut labels = Labels::default();
+    let limit = config.max_states.min(u32::MAX as usize);
+    let found = RwLock::new(FingerprintMap::default());
+    let mut read = Read::<D>::default();
     let mut init = Vec::new();
+    let mut worlds = Vec::new();
     for (world, answer) in driver.init() {
-        let world = search.number(fingerprint(&world), world)?;
-        init.push((world, labels.answer(answer)));
+        let mut found = found.write().unwrap_or_else(PoisonError::into_inner);
+        let world = number(&mut found, limit, fingerprint(&world), world, &mut worlds)?;
+        init.push((world, read.labels.answer(answer)));
     }
     if init.is_empty() {
         return Err(GraphError::NoInitialState);
     }
-
-    let mut views: Vec<D::View> = Vec::new();
-    let mut view_ids: FingerprintMap<u32> = FingerprintMap::default();
-    let mut class: Vec<u32> = Vec::new();
-    let mut edges = Edges::default();
-    // Worlds are expanded a batch at a time, by all threads, and what they found is
-    // numbered by this one, in the order of the queue. So every world has the number a
-    // search on one thread gives it.
-    while !search.queue.is_empty() {
-        let batch = search.queue.len().min(threads * CHUNKS_PER_THREAD * CHUNK);
-        let mut chunks = Vec::with_capacity(batch.div_ceil(CHUNK));
-        let mut rest = search.queue.drain(..batch);
-        loop {
-            let chunk: Vec<D::World> = rest.by_ref().take(CHUNK).collect();
-            if chunk.is_empty() {
-                break;
-            }
-            chunks.push(chunk);
-        }
-        drop(rest);
-        let found = &search.found;
-        let expanded = in_parallel(threads, chunks, |chunk| expand(driver, found, chunk));
-        for expanded in expanded {
-            let label: Vec<u32> = expanded
-                .labels
-                .into_iter()
-                .map(|(action, answer)| labels.label(action, answer))
-                .collect();
-            let mut new = Vec::with_capacity(expanded.new.len());
-            for (print, world) in expanded.new {
-                new.push(search.number(print, world)?);
-            }
-            let mut steps = expanded.steps.into_iter();
-            let mut start = 0;
-            for (view, print, end) in expanded.worlds {
-                let from = class.len() as u32;
-                let next = views.len() as u32;
-                let at = *view_ids.entry(print).or_insert(next);
-                if at == next {
-                    views.push(view);
-                }
-                class.push(at);
-                for (name, reached) in steps.by_ref().take(end - start) {
-                    let to = match reached {
-                        Reached::Same => from,
-                        Reached::Known(at) => at,
-                        Reached::New(at) => new[at as usize],
-                    };
-                    edges.push(label[name as usize], to);
-                }
-                edges.end_state();
-                start = end;
-            }
-        }
-    }
-    drop((search, view_ids));
+    // Worlds are expanded by all threads, and what they found is numbered in the order of
+    // the queue. So every world has the number a search on one thread gives it.
+    let read = in_order(
+        threads,
+        worlds,
+        read,
+        |chunk| expand(driver, &found, chunk),
+        |read, expanded| read.take(&found, limit, expanded),
+    )?;
+    drop(found);
+    let Read {
+        labels,
+        views,
+        mut class,
+        edges,
+        ..
+    } = read;
 
     // From here on views, answers and actions are numbered in their order, as the graph
     // has them.
@@ -207,28 +162,91 @@ pub fn explore<D: GraphDriver>(
     })
 }
 
-/// The worlds found so far, and those of them not yet expanded.
-struct Search<W> {
+/// The number of a world, which is a new one where it was not found before. Then the world
+/// is added to `new`.
+fn number<W>(
+    found: &mut FingerprintMap<u32>,
     limit: usize,
-    found: FingerprintMap<u32>,
-    queue: VecDeque<W>,
+    print: u128,
+    world: W,
+    new: &mut Vec<W>,
+) -> Result<u32, GraphError> {
+    let fresh = found.len();
+    match found.entry(print) {
+        Entry::Occupied(known) => Ok(*known.get()),
+        Entry::Vacant(_) if fresh >= limit => Err(GraphError::StateLimit { max: limit }),
+        Entry::Vacant(place) => {
+            place.insert(fresh as u32);
+            new.push(world);
+            Ok(fresh as u32)
+        }
+    }
 }
 
-impl<W> Search<W> {
-    /// The number of a world, which is a new one where it was not found before.
-    fn number(&mut self, print: u128, world: W) -> Result<u32, GraphError> {
-        let fresh = self.found.len();
-        match self.found.entry(print) {
-            Entry::Occupied(known) => Ok(*known.get()),
-            Entry::Vacant(_) if fresh >= self.limit => {
-                Err(GraphError::StateLimit { max: self.limit })
-            }
-            Entry::Vacant(place) => {
-                place.insert(fresh as u32);
-                self.queue.push_back(world);
-                Ok(fresh as u32)
+/// What the worlds expanded so far are and do, in the order of their numbers.
+struct Read<D: GraphDriver> {
+    labels: Labels<D::Answer>,
+    views: Vec<D::View>,
+    view_ids: FingerprintMap<u32>,
+    class: Vec<u32>,
+    edges: Edges,
+}
+
+impl<D: GraphDriver> Default for Read<D> {
+    fn default() -> Self {
+        Self {
+            labels: Labels::default(),
+            views: Vec::new(),
+            view_ids: FingerprintMap::default(),
+            class: Vec::new(),
+            edges: Edges::default(),
+        }
+    }
+}
+
+impl<D: GraphDriver> Read<D> {
+    /// Adds the next worlds, and gives those they found.
+    fn take(
+        &mut self,
+        found: &RwLock<FingerprintMap<u32>>,
+        limit: usize,
+        expanded: Expanded<D>,
+    ) -> Result<Vec<D::World>, GraphError> {
+        let label: Vec<u32> = expanded
+            .labels
+            .into_iter()
+            .map(|(action, answer)| self.labels.label(action, answer))
+            .collect();
+        let mut worlds = Vec::new();
+        let mut new = Vec::with_capacity(expanded.new.len());
+        if !expanded.new.is_empty() {
+            let mut found = found.write().unwrap_or_else(PoisonError::into_inner);
+            for (print, world) in expanded.new {
+                new.push(number(&mut found, limit, print, world, &mut worlds)?);
             }
         }
+        let mut steps = expanded.steps.into_iter();
+        let mut start = 0;
+        for (view, print, end) in expanded.worlds {
+            let from = self.class.len() as u32;
+            let next = self.views.len() as u32;
+            let at = *self.view_ids.entry(print).or_insert(next);
+            if at == next {
+                self.views.push(view);
+            }
+            self.class.push(at);
+            for (name, reached) in steps.by_ref().take(end - start) {
+                let to = match reached {
+                    Reached::Same => from,
+                    Reached::Known(at) => at,
+                    Reached::New(at) => new[at as usize],
+                };
+                self.edges.push(label[name as usize], to);
+            }
+            self.edges.end_state();
+            start = end;
+        }
+        Ok(worlds)
     }
 }
 
@@ -289,7 +307,7 @@ impl<A: Hash> Labels<A> {
 /// are, so a driver should push each step when it has made it, and keep none.
 #[derive(Debug)]
 pub struct Steps<'a, W, A> {
-    found: &'a FingerprintMap<u32>,
+    found: &'a RwLock<FingerprintMap<u32>>,
     labels: Vec<(&'static str, Option<A>)>,
     label_ids: FingerprintMap<u32>,
     taken: Vec<(u32, Reached)>,
@@ -302,7 +320,7 @@ pub struct Steps<'a, W, A> {
 enum Reached {
     /// The world the step leaves.
     Same,
-    /// A world that had its number before this batch.
+    /// A world that had its number already.
     Known(u32),
     /// A place in [`Steps::new`].
     New(u32),
@@ -339,8 +357,11 @@ impl<W: Hash, A: Hash> Steps<'_, W, A> {
 
     fn reach(&mut self, world: W) -> Reached {
         let print = fingerprint(&world);
-        if let Some(at) = self.found.get(&print) {
-            return Reached::Known(*at);
+        let found = self.found.read().unwrap_or_else(PoisonError::into_inner);
+        let known = found.get(&print).copied();
+        drop(found);
+        if let Some(at) = known {
+            return Reached::Known(at);
         }
         let fresh = self.new.len() as u32;
         let at = *self.new_ids.entry(print).or_insert(fresh);
@@ -374,7 +395,7 @@ struct Expanded<D: GraphDriver> {
 /// All that is asked of the driver about some worlds. Each world comes here once.
 fn expand<D: GraphDriver>(
     driver: &D,
-    found: &FingerprintMap<u32>,
+    found: &RwLock<FingerprintMap<u32>>,
     worlds: Vec<D::World>,
 ) -> Expanded<D> {
     let mut steps = Steps {

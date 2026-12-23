@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `explore` has no rounds: its threads live as long as the exploration, and none waits for
+  the slowest of a batch. One that is held up, by a hard world or by another program on its
+  core, no longer holds up the others. The result is the same for any number of threads, as
+  before
+
 ## [0.0.6] - 2026-12-23
 
 ### Changed
