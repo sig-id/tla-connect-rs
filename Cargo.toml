@@ -1,6 +1,6 @@
 [package]
 name = "tla-connect"
-version = "0.0.6"
+version = "0.0.7"
 description = "TLA+/Apalache integration for model-based testing"
 authors = ["nxbrain"]
 edition = "2021"

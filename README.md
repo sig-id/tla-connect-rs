@@ -99,10 +99,10 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-tla-connect = "0.0.6"
+tla-connect = "0.0.7"
 
 # For interactive RPC testing:
-# tla-connect = { version = "0.0.6", features = ["rpc"] }
+# tla-connect = { version = "0.0.7", features = ["rpc"] }
 ```
 
 ## Quick Start
