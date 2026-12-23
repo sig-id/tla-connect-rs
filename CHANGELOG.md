@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-12-23
+
 ### Changed
 
 - **`GraphDriver` has the last answer as a type of its own**, `Answer`, apart from `World`
